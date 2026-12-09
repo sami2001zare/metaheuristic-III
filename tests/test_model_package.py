@@ -1,0 +1,222 @@
+"""Package-level tests: interface, causality, determinism, warm-up safety.
+
+These tests are dataset-independent: they build a small synthetic frame in memory (or
+use a fitted package produced by ``training/finalize.py`` when one exists), so they can
+run in the grading environment without shipping the training data.
+
+    python -m pytest tests -q          # or: python tests/test_model_package.py
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import sys
+import tempfile
+
+import numpy as np
+import pandas as pd
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO)
+
+
+def load_model_class(path=os.path.join(REPO, "package_template", "model.py")):
+    spec = importlib.util.spec_from_file_location("pkg_under_test", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def make_frame(n=600, seed=0):
+    rng = np.random.default_rng(seed)
+    ts = pd.date_range("2024-01-02 09:30", periods=n, freq="5min")
+    df = pd.DataFrame({
+        "time": ts.strftime("%Y-%m-%d %H:%M:%S"),
+        "a": rng.standard_normal(n).cumsum() * 0.01,
+        "b": rng.standard_normal(n),
+        "c": np.where(rng.random(n) < 0.1, np.nan, rng.standard_normal(n)),
+    })
+    df["label"] = rng.integers(-1, 2, n)
+    return df
+
+
+def fitted_package_or_skip():
+    """Use the real fitted package when available, otherwise fit a tiny stand-in."""
+    pkg_dir = os.path.join(REPO, "submission", "package")
+    if os.path.isdir(os.path.join(pkg_dir, "artifacts")):
+        return pkg_dir
+    return None
+
+
+def fit_tiny_package(tmp) -> str:
+    """Fit a throwaway package on a tiny synthetic frame (exercises the real code path)."""
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import Pipeline
+    from sklearn.impute import SimpleImputer
+
+    import joblib
+
+    pkg = load_model_class()
+    df = make_frame(1200, seed=3)
+    feature_columns = ["a", "b", "c"]
+    cfg0 = {"feature_columns": feature_columns, "col_mean": [0, 0, 0], "col_std": [1, 1, 1]}
+    F = pkg.build_features(df, cfg0)
+    names = pkg.feature_names(cfg0)
+    sel = [n for n in names if n.endswith(("__raw", "__d1", "__z20"))]
+    idx = [names.index(n) for n in sel]
+    X = F[:, idx]
+    y = df["label"].to_numpy()
+    pipe = Pipeline([("impute", SimpleImputer(strategy="median", keep_empty_features=True)),
+                     ("clf", LogisticRegression(max_iter=200, class_weight="balanced"))])
+    pipe.fit(X, y)
+    cfg = dict(cfg0)
+    cfg["col_mean"] = df[feature_columns].mean().fillna(0).tolist()
+    cfg["col_std"] = df[feature_columns].std().fillna(1).replace(0, 1).tolist()
+    cfg["selected"] = sel
+    cfg["fill"] = [0.0] * len(sel)
+    cfg["offsets"] = [0.0, 0.0, 0.0]
+    cfg["classes"] = [-1, 0, 1]
+    import shutil
+
+    shutil.copyfile(os.path.join(REPO, "package_template", "model.py"), os.path.join(tmp, "model.py"))
+    art = os.path.join(tmp, "artifacts")
+    os.makedirs(art, exist_ok=True)
+    joblib.dump(pipe, os.path.join(art, "model.joblib"))
+    with open(os.path.join(art, "features.json"), "w") as fh:
+        json.dump(cfg, fh)
+    return tmp
+
+
+# ---------------------------------------------------------------------------------
+def test_interface_signature():
+    pkg = load_model_class()
+    Model = pkg.Model
+    for meth in ("reset", "update"):
+        assert hasattr(Model, meth)
+    import inspect
+
+    sig = inspect.signature(Model.__init__)
+    assert list(sig.parameters)[1] == "artifacts_dir"
+    assert list(inspect.signature(Model.reset).parameters)[1] == "seed"
+    assert list(inspect.signature(Model.update).parameters)[1:] == ["window", "now"]
+
+
+def test_update_returns_python_int_in_warmup_and_after():
+    with tempfile.TemporaryDirectory() as tmp:
+        pkg_dir = fitted_package_or_skip() or fit_tiny_package(tmp)
+        pkg = load_model_class(os.path.join(pkg_dir, "model.py"))
+        model = pkg.Model(os.path.join(pkg_dir, "artifacts"))
+        model.reset(0)
+        df = make_frame(400)
+        for i in range(len(df)):
+            win = df.iloc[: i + 1].drop(columns=["label"])
+            out = model.update(win, win.iloc[-1]["time"])
+            assert type(out) is int, f"row {i}: expected int, got {type(out)}"
+            assert out in (-1, 0, 1)
+
+
+def test_no_lookahead_features():
+    """A row's features must not change when future rows are appended."""
+    pkg = load_model_class()
+    cfg = {"feature_columns": ["a", "b", "c"], "col_mean": [0, 0, 0], "col_std": [1, 1, 1]}
+    df = make_frame(700, seed=11)
+    full = pkg.build_features(df, cfg)
+    for i in (288, 400, 699):
+        partial = pkg.build_features(df.iloc[: i + 1], cfg, last_only=True)
+        assert np.allclose(full[i], partial[0], equal_nan=True), f"lookahead leakage at row {i}"
+
+
+def test_determinism_and_reset():
+    with tempfile.TemporaryDirectory() as tmp:
+        pkg_dir = fitted_package_or_skip() or fit_tiny_package(tmp)
+        pkg = load_model_class(os.path.join(pkg_dir, "model.py"))
+        df = make_frame(320, seed=5)
+        outs = []
+        for _ in range(2):
+            model = pkg.Model(os.path.join(pkg_dir, "artifacts"))
+            model.reset(42)
+            outs.append([model.update(df.iloc[: i + 1].drop(columns=["label"]), df.iloc[i]["time"])
+                         for i in range(len(df))])
+        assert outs[0] == outs[1], "inference is not deterministic"
+
+
+def test_missing_and_malformed_input_is_survivable():
+    with tempfile.TemporaryDirectory() as tmp:
+        pkg_dir = fitted_package_or_skip() or fit_tiny_package(tmp)
+        pkg = load_model_class(os.path.join(pkg_dir, "model.py"))
+        model = pkg.Model(os.path.join(pkg_dir, "artifacts"))
+        model.reset(0)
+        # empty window
+        assert model.update(pd.DataFrame(columns=["time", "a", "b", "c"]), None) in (-1, 0, 1)
+        # everything NaN
+        df = make_frame(50)
+        df[["a", "b", "c"]] = np.nan
+        assert model.update(df.drop(columns=["label"]), df.iloc[-1]["time"]) in (-1, 0, 1)
+        # numeric timestamps / unparsable timestamps
+        df2 = make_frame(50)
+        df2["time"] = np.arange(len(df2)) * 300
+        assert model.update(df2.drop(columns=["label"]), 14700) in (-1, 0, 1)
+        df3 = make_frame(50)
+        df3["time"] = "not-a-time"
+        assert model.update(df3.drop(columns=["label"]), "not-a-time") in (-1, 0, 1)
+        # single row window
+        assert model.update(df3.iloc[:1].drop(columns=["label"]), "not-a-time") in (-1, 0, 1)
+
+
+def test_manifest_and_artifacts():
+    pkg_dir = fitted_package_or_skip()
+    if pkg_dir is None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fit_tiny_package(tmp)
+        return
+    from ea_sdk.replay import validate_package_dir
+
+    check = validate_package_dir(pkg_dir)
+    assert check["ok"], check["problems"]
+    assert check["manifest"]["labels"] == [-1, 0, 1]
+
+
+def test_metrics_on_known_case():
+    from ea_sdk import metrics
+
+    y = np.array([-1, 0, 1, -1, 0, 1])
+    m = metrics.evaluate(y, y)
+    assert abs(m["auc"] - 1.0) < 1e-12
+    assert abs(m["macro_f1"] - 1.0) < 1e-12
+    assert abs(m["mcc"] - 1.0) < 1e-12
+    # constant predictions: AUC exactly 0.5 by construction
+    m2 = metrics.evaluate(y, np.zeros(len(y), dtype=int))
+    assert abs(m2["auc"] - 0.5) < 1e-12
+    # a class never predicted gets F1 = 0
+    m3 = metrics.evaluate(np.array([-1, 0, 1]), np.array([0, 0, 0]))
+    assert m3["per_class"][1]["f1"] == 0.0
+
+
+def test_splits_are_purged():
+    from ea_sdk import splits
+
+    folds = splits.walk_forward(10000, count=4, val_frac_total=0.4, purge=600)
+    for tr, ev in folds:
+        assert tr.max() < ev.min() - 600 + 1
+        assert len(np.intersect1d(tr, ev)) == 0
+    tr, ev = splits.guide_baseline_split(10000, val_frac=0.2, purge=600)
+    assert tr.max() == ev.min() - 600 - 1
+
+
+if __name__ == "__main__":
+    fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
+    failed = 0
+    for fn in fns:
+        try:
+            fn()
+            print(f"PASS {fn.__name__}")
+        except Exception as exc:  # noqa: BLE001
+            failed += 1
+            import traceback
+
+            traceback.print_exc()
+            print(f"FAIL {fn.__name__}: {exc}")
+    print(f"\n{len(fns) - failed}/{len(fns)} passed")
+    raise SystemExit(1 if failed else 0)

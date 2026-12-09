@@ -1,0 +1,20 @@
+[data] building causal features for 60000 rows x 12 inputs ...
+[data] cached -> features_58b735093fbf.npz  (167 features)
+  fold 0: train [0..28199] n=28200 | eval [28800..35199] n=6400 (scored n=6112)
+  fold 1: train [0..34599] n=34600 | eval [35200..41599] n=6400 (scored n=6112)
+  fold 2: train [0..40999] n=41000 | eval [41600..47999] n=6400 (scored n=6112) 
+
+re-evaluating 4 candidates with light=1.0, rows=all
+
+  [  1] fit=0.5881 score=0.6097 nfeat= 60 model=hgb   (57.4s)
+ea_champion      score=0.6097 +- 0.045 fitness=0.5881 nfeat= 60 model=hgb
+ea_pareto_0      score=0.6097 +- 0.045 fitness=0.5881 nfeat= 60 model=hgb
+  [  2] fit=0.5752 score=0.5917 nfeat= 46 model=hgb   (53.2s)
+ea_pareto_1      score=0.5917 +- 0.049 fitness=0.5752 nfeat= 46 model=hgb
+  [  3] fit=0.5571 score=0.6071 nfeat=139 model=hgb   (274.0s)
+random_best      score=0.6071 +- 0.058 fitness=0.5571 nfeat=139 model=hgb
+  [  4] fit=0.5435 score=0.6035 nfeat=167 model=logit (16.4s)
+reference        score=0.6035 +- 0.037 fitness=0.5435 nfeat=167 model=logit
+
+winner: ea_champion (score 0.6097, 60 features, model hgb)
+wrote /home/user/metaheuristic-III/reports/selection.json

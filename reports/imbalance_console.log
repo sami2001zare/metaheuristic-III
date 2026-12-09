@@ -1,0 +1,9 @@
+[data] loaded cached features (60000, 167) from features_58b735093fbf.npz
+rows=60000  features=167  labelled=59930  
+class distribution: {-1: 27205, 0: 25108, 1: 7617} 
+
+| variant | AUC | Macro-F1 | score | MCC |
+|---|---|---|---|---|
+| no balancing, argmax | 0.6516 | 0.4883 | 0.5699 | 0.3725 |
+| balanced weights, argmax | 0.6857 | 0.5044 | 0.5951 | 0.3520 |
+| balanced weights + tuned offsets | 0.6696 | 0.5282 | 0.5989 | 0.3857 |

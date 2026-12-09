@@ -1,0 +1,11 @@
+[data] loaded cached features (60000, 167) from features_58b735093fbf.npz
+[final] champion from EA: score=0.6092 fitness=0.5876
+[final] fitted on 48000 rows, 60 features, model=hgb
+[final] offsets [0.0, 0.426, 0.0]; internal validation (last 20% of search region, n=9600): AUC=0.6848 F1=0.5212 score=0.6030
+[final] package written to /home/user/metaheuristic-III/submission/package (1.33 MB), zip /home/user/metaheuristic-III/submission/model_package.zip (1.32 MB)
+
+[final] hold-out replay through the shipped package (never used for fitting)
+[replay] section 0: rows 48000..59999 (12000 rows)
+          AUC=0.6924 F1=0.5911 score=0.6418 MCC=0.4060 BA=0.5840 (66.1s, 5.08 ms/row)
+
+[final] wrote /home/user/metaheuristic-III/reports/final_model.json

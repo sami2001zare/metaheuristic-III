@@ -1,0 +1,11 @@
+# development / research environment (NOT shipped in the model package)
+numpy==2.5.4
+pandas==2.2.3
+scikit-learn==1.9.1
+scipy==1.18.1
+joblib==1.6.0
+matplotlib>=3.8
+pytest>=8.0
+# optional research-only comparison models (never written into the package)
+# xgboost==2.1.*
+# lightgbm==4.5.*

@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+*.pyc
+# the course dataset is distributed separately (see docs/SETUP.md)
+data/*.csv
+.cache/
+# local build output
+submission/*.zip

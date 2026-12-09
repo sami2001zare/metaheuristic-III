@@ -1,0 +1,14 @@
+[data] loaded cached features (60000, 167) from features_58b735093fbf.npz
+rows=60000  features=167  labelled=59930  
+class distribution: {-1: 27205, 0: 25108, 1: 7617} 
+
+| feature set | #feat | AUC | Macro-F1 | score |
+|---|---|---|---|---|
+| raw only | 17 | 0.6310 | 0.4805 | 0.5557 |
+| raw+lag | 53 | 0.6281 | 0.4769 | 0.5525 |
+| raw+z | 53 | 0.6682 | 0.5102 | 0.5892 |
+| raw+mom | 53 | 0.6633 | 0.5079 | 0.5856 |
+| raw+z+mom | 89 | 0.6797 | 0.5208 | 0.6003 |
+| raw+z+mom+lag | 125 | 0.6717 | 0.5258 | 0.5987 |
+| raw+z+mom+pos | 101 | 0.6811 | 0.5171 | 0.5991 |
+| everything | 167 | 0.6696 | 0.5282 | 0.5989 |

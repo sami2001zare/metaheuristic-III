@@ -1,0 +1,59 @@
+# Reflection: what worked, what did not, what we would do next
+
+## What worked
+
+* **Sharing one feature implementation between training and inference.** `model.py` is
+  imported by the training code, so "train/inference parity" is enforced by construction
+  and covered by a test rather than by discipline. The same applies to the causality test:
+  appending future rows cannot change a feature row that was already emitted.
+* **Tuning the operating point on the official objective.** Because the AUC component is
+  computed on hard labels, the decision offsets are as important as the classifier itself.
+  On the imbalance ablation, balanced weights alone lifted AUC from 0.6516 to 0.6857;
+  adding the offset search lifted Macro-F1 from 0.5044 to 0.5282 and the combined score to
+  its best value. That is a bigger, cheaper win than any hyper-parameter change.
+* **Purged walk-forward folds.** Fold scores vary by ±0.03–0.06, which is the same order as
+  the differences between most model families — i.e. a single 80/20 split would have been
+  useless for model selection.
+* **The EA's parsimony objective.** Without it the search kept 140–167 features for equal
+  accuracy. With it, the champion uses 60 features, which also cut the shipped artifact to
+  1.3 MB and inference to ~5 ms/row.
+
+## What did not work / what surprised us
+
+* **Boosted trees were not automatically best.** On this data (12 inputs, ~167 engineered
+  features) plain L2 logistic regression on standardised relative features beat RandomForest
+  and untuned HistGradientBoosting. Only after the search tuned HistGB (long learning rate,
+  large `min_leaf`, heavy subsampling) did it become the best single model — by about
+  +0.026 score over the logistic reference at full strength.
+* **RandomForest is too expensive to search over.** It consumed 35–80 s per fitness
+  evaluation versus 1–13 s for ExtraTrees at the same feature count, for no accuracy gain,
+  so it was dropped from the search zoo (still benchmarked).
+* **Evolution vs random search is closer than the literature suggests.** At 126 fits each,
+  the GA's best *penalised* fitness was clearly higher (+0.024), but at full strength the
+  re-scored margin was +0.003 — well inside the fold noise. The durable advantage was
+  efficiency (same score, 2.3× fewer features), not raw accuracy. Reporting only the proxy
+  numbers would have overstated the result.
+* **The rare class stays hard.** `+1` has 13 % of rows; even the final model reaches only
+  0.40 recall on it. Every +0.01 F1 there is worth +0.003 total score.
+
+## With more time / compute
+
+1. **Adapt the barriers' asymmetry.** The class imbalance is an artefact of the labelling
+   (symmetric barriers on a drifting process). A model that models the hitting-time
+   distribution (e.g. a survival/hazard model over the next H bars) instead of a flat
+   three-way classifier should recover a lot of `+1` recall — that is where the score is.
+2. **More folds, multiple seeds.** Fold variance is currently comparable to model
+   differences; 5 folds × 3 seeds with a paired test would make selection defensible.
+   Cheaper alternative: keep 3 folds but average fitness over 2 seeds.
+3. **Better search budget allocation.** Successive halving (small row subsample → full rows
+   only for survivors) would roughly triple the number of genomes evaluated for the same
+   wall time; the current proxy-evaluate-then-recheck pipeline is a hand-rolled version of it.
+4. **Model stacking / calibration.** A logistic blend of the HGB, ExtraTrees and logistic
+   probability vectors, calibrated with `CalibratedClassifierCV`, is the obvious next step
+   given how different their error patterns are.
+5. **Incremental features instead of recomputation.** `update()` recomputes 250-row windows
+   for every bar (5 ms). Caching rolling statistics in model state would cut this by ~50×,
+   which matters only if the hidden test set is much larger than assumed.
+6. **Inspect per-fold failures.** Fold 0 of the walk-forward replay scores 0.634 vs 0.591
+   for fold 1; characterising the regime difference (and adding a regime-conditional model
+   switch) is likely worth more than further hyper-parameter tuning.
