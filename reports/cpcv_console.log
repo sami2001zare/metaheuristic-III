@@ -1,0 +1,13 @@
+[data] loaded cached features (60000, 223) from features_6550e818b298.npz
+  CPCV: 6 folds over 4 groups; train n: 28700..29900, test n: 30000..30000
+rows=60000 features=223 champion=selection.json (mask converted by name) (60 columns) model=hgb
+
+reference            score=0.6177 +- 0.006 AUC=0.6781 F1=0.5573 MCC=0.3602 nfeat=60   (204s)
+threshold_decision   score=0.6174 +- 0.007 AUC=0.6749 F1=0.5599 MCC=0.3677 nfeat=60   (206s)
+
+| variant | #feat | AUC | Macro-F1 | score | std | MCC | time |
+|---|---|---|---|---|---|---|---|
+| reference | 60 | 0.6781 | 0.5573 | 0.6177 | 0.0056 | 0.3602 | 204s |
+| threshold_decision | 60 | 0.6749 | 0.5599 | 0.6174 | 0.0072 | 0.3677 | 206s |
+
+wrote reports/cpcv_confirm.json

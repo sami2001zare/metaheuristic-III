@@ -1,0 +1,57 @@
+{
+  "top_features": [
+    [
+      0.6250893494116395,
+      "ma_gap__z100"
+    ],
+    [
+      0.6216574996194559,
+      "trend_50__z100"
+    ],
+    [
+      0.6203254180172618,
+      "ma_gap__mom60"
+    ],
+    [
+      0.6183339896159268,
+      "ma_gap__pos50"
+    ],
+    [
+      0.6163373397105189,
+      "trend_50__mom60"
+    ],
+    [
+      0.6112699433712055,
+      "range_pos__z100"
+    ],
+    [
+      0.61077977873878,
+      "trend_50__raw"
+    ],
+    [
+      0.6105859838000814,
+      "range_pos__raw"
+    ]
+  ],
+  "chance_level": 0.5023176422893666,
+  "mechanical_leakage_suspected": false,
+  "note": "a single past column predicting the label at AUC > 0.97 would mean that column encodes the future; ~0.5-0.75 is normal for trending series",
+  "forward_return_corr": {
+    "12": {
+      "corr_with_label": 0.6043846206117911
+    },
+    "30": {
+      "corr_with_label": 0.7345211427341674
+    },
+    "78": {
+      "corr_with_label": 0.7348921349689981
+    },
+    "120": {
+      "corr_with_label": 0.5973776652761843
+    }
+  },
+  "data": {
+    "path": "/home/user/metaheuristic-III/data/train_benchmark_1.csv",
+    "rows": 60000
+  }
+}

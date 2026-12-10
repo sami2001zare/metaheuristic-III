@@ -34,7 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from ea_sdk import replay                        # noqa: E402
 from training import core                        # noqa: E402
 from training.data import REPO, build_dataset, load_data, load_package_module  # noqa: E402
-from training.ea import switches_of              # noqa: E402
+from training.champion import load_champion                   # noqa: E402
 from training.experiments import SEARCH_FRAC     # noqa: E402
 
 REPORTS = os.path.join(REPO, "reports")
@@ -50,17 +50,6 @@ python-dateutil==4.0.0
 pytz==2026.6
 tzdata==2026.6
 """
-
-
-def columns_from_mask(ds, mask, switches) -> list:
-    """Feature names selected by a genome mask (see ``training.ea.switches_of``)."""
-    if mask is None:
-        return list(ds.names)
-    idx = set()
-    for bit, sw in zip(np.asarray(mask, dtype=bool), switches):
-        if bit:
-            idx.update(ds.groups[sw])
-    return [ds.names[i] for i in sorted(idx)]
 
 
 def fit_final(ds, columns, params, seed=0, valid_frac=0.2, n_jobs=2):
@@ -181,26 +170,23 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
 
     ds = build_dataset(args.data)
-    switches = switches_of(ds)
 
     params, columns, source = None, None, "cli"
+    champ = None
     if args.params:
         params = json.loads(args.params)
         params = {**core.DEFAULTS, **params}
     if args.columns:
         columns = json.loads(args.columns)
     if params is None:
-        if not os.path.exists(args.ea_json):
-            raise SystemExit(f"no {args.ea_json}: run training/optimize.py first or pass --params")
-        with open(args.ea_json, "r", encoding="utf-8") as fh:
-            ea = json.load(fh)
-        champ = ea["ea"]["champion"]
-        params = {**core.DEFAULTS, **champ["params"]}
-        mask = champ.get("mask")
+        champ = load_champion(args.data)
+        params = champ["params"]
         if columns is None:
-            columns = columns_from_mask(ds, mask, switches)
-        source = f"{os.path.basename(args.ea_json)} champion"
-        print(f"[final] champion from EA: score={champ['score_mean']:.4f} fitness={champ['fitness']:.4f}")
+            columns = champ["columns"]
+        source = champ["source"]
+        print(f"[final] champion from {source}")
+        if columns is None:
+            columns = list(ds.names)
     if columns is None:
         columns = list(ds.names)
 

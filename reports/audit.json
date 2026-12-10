@@ -1,0 +1,110 @@
+{
+  "data": {
+    "path": "/home/user/metaheuristic-III/data/train_benchmark_1.csv",
+    "rows": 60000,
+    "columns": [
+      "time",
+      "ret_1",
+      "ret_3",
+      "ret_12",
+      "zscore_close",
+      "vol_20",
+      "vol_ratio",
+      "rsi_14",
+      "atr_14",
+      "range_pos",
+      "volume_z",
+      "trend_50",
+      "ma_gap",
+      "label"
+    ],
+    "label_counts": {
+      "-1": 27205,
+      "0": 25108,
+      "1": 7617
+    },
+    "unlabelled": 70
+  },
+  "metrics": {
+    "cases": 200,
+    "max_abs_diff": {
+      "auc_vs_sklearn": 2.220446049250313e-16,
+      "auc_vs_closed_form": 2.220446049250313e-16,
+      "f1_vs_sklearn": 2.220446049250313e-16,
+      "mcc_vs_sklearn": 0.0
+    },
+    "identity": "hard-label OVR AUC == mean per-class (TPR+TNR)/2 == balanced accuracy"
+  },
+  "splits": {
+    "walk_forward": {
+      "folds": 4,
+      "purged": true,
+      "min_gap": 600
+    },
+    "walk_forward_horizon": {
+      "folds": 4,
+      "purged": true
+    },
+    "purged_kfold": {
+      "folds": 4,
+      "purged": true,
+      "embargo": 100
+    },
+    "guide_baseline": {
+      "train_end": 47399,
+      "val_start": 48000,
+      "gap": 600,
+      "matches_guide_snippet": true
+    },
+    "all_purged": true
+  },
+  "label_horizon": {
+    "max_k": 800,
+    "proxy_column": "ma_gap",
+    "mi_peak": 0.5183815632318465,
+    "mi_argmax_k": 99,
+    "horizon_estimate": 78,
+    "mi_curve": {
+      "1": 0.06275,
+      "21": 0.13475,
+      "41": 0.2424,
+      "61": 0.37147,
+      "81": 0.48266,
+      "101": 0.51782,
+      "121": 0.46899,
+      "141": 0.38225,
+      "161": 0.29462,
+      "181": 0.2255,
+      "201": 0.17249,
+      "221": 0.13805,
+      "241": 0.12223,
+      "261": 0.11972,
+      "281": 0.12479,
+      "301": 0.14088,
+      "321": 0.16303,
+      "341": 0.18548,
+      "361": 0.20158,
+      "381": 0.20321,
+      "401": 0.19416,
+      "421": 0.17421,
+      "441": 0.1491,
+      "461": 0.12651,
+      "481": 0.11146,
+      "501": 0.10178,
+      "521": 0.09891,
+      "541": 0.1002,
+      "561": 0.10424,
+      "581": 0.11504,
+      "601": 0.12845,
+      "621": 0.14166,
+      "641": 0.14915,
+      "661": 0.15083,
+      "681": 0.14399,
+      "701": 0.13319,
+      "721": 0.12131,
+      "741": 0.11063,
+      "761": 0.10217,
+      "781": 0.09575
+    }
+  }
+}

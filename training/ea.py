@@ -37,7 +37,13 @@ PARSIMONY = 0.06          # fitness penalty per active feature share
 
 
 def switches_of(ds) -> list:
-    """Genome bit order: all ``fam:`` switches first, then all ``col:`` switches."""
+    """Genome bit order: all ``fam:`` switches first, then all ``col:`` switches.
+
+    The order is derived from the *current* feature library, so it changes whenever a new
+    feature family is added.  Never persist a boolean mask across such a change - persist
+    the selected column names instead (``training/finalize.py`` does exactly that, and
+    ``training/champion.py`` converts an old mask by name).
+    """
     fam = sorted(g for g in ds.groups if g.startswith("fam:"))
     col = sorted(g for g in ds.groups if g.startswith("col:"))
     return fam + col

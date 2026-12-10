@@ -39,6 +39,9 @@ python training/experiments.py ablation    # feature families
 python training/experiments.py imbalance   # class weights + tuned offsets
 python training/optimize.py                # NSGA-II search + random-search control
 python training/select.py                  # full-strength re-score of the survivors
+python tools/audit.py                      # metric identity, split purging, label span
+python tools/leakage_check.py              # leakage self-check (past-only vs future path)
+python training/ablation_review.py         # A/B: calibration, thresholds, weights, regimes
 python training/finalize.py                # build package + hold-out replay
 python tools/report.py                     # reports/final_report.md
 python tests/test_model_package.py         # contract tests
@@ -67,6 +70,8 @@ python ea_sdk/replay.py --package submission/package --data data/train_benchmark
 | NSGA-II with a 2-objective genome (score, feature count) | the project asks for evolutionary search; the Pareto front exposes the accuracy/complexity trade-off |
 | Random search with an identical budget | answers "did evolution help?" empirically |
 | Deep/sequence models rejected | 2 CPU cores, 20-minute row-by-row budget, tabular features |
+| Champions persisted by **column name**, not by GA bitmask | feature-library changes reorder a positional mask (real bug found in review) |
+| Calibration / per-class thresholds / sample weights measured, not adopted | none beat the offset rule beyond fold noise (see `docs/REVIEW_ROUND2.md`) |
 
 ## Results
 
@@ -86,4 +91,6 @@ ablation, imbalance handling, EA vs random search, hold-out confusion matrix, ru
 * [`docs/METHODS.md`](docs/METHODS.md) — metric analysis, validation design, features, model matrix, EA design, results
 * [`docs/MODEL_CARD.md`](docs/MODEL_CARD.md) — what is shipped, how it was selected, limitations
 * [`docs/REFLECTION.md`](docs/REFLECTION.md) — what worked, what did not, next steps
+* [`docs/AUDIT.md`](docs/AUDIT.md) — metric / splitter / label-span audit (task 1)
+* [`docs/REVIEW_ROUND2.md`](docs/REVIEW_ROUND2.md) — every review proposal, measured
 * [`reports/final_report.md`](reports/final_report.md) — generated tables for every experiment

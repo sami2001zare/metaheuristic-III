@@ -1,0 +1,29 @@
+[data] loaded cached features (60000, 223) from features_6550e818b298.npz
+  fold 0: train [0..28199] n=28200 | eval [28800..35199] n=6400 (scored n=6112)
+  fold 1: train [0..34599] n=34600 | eval [35200..41599] n=6400 (scored n=6112)
+  fold 2: train [0..40999] n=41000 | eval [41600..47999] n=6400 (scored n=6112)
+rows=60000 features=223 champion=selection.json (mask converted by name) (60 columns) model=hgb
+
+reference            score=0.6137 +- 0.048 AUC=0.6886 F1=0.5389 MCC=0.3802 nfeat=60   (117s)
+calibrated           score=0.6137 +- 0.048 AUC=0.6886 F1=0.5389 MCC=0.3802 nfeat=60   (114s)
+threshold_decision   score=0.6147 +- 0.049 AUC=0.6917 F1=0.5377 MCC=0.3816 nfeat=60   (117s)
+weights_only         score=0.6059 +- 0.049 AUC=0.6841 F1=0.5277 MCC=0.3641 nfeat=60   (115s)
+weights+threshold    score=0.6050 +- 0.048 AUC=0.6834 F1=0.5265 MCC=0.3632 nfeat=60   (135s)
+weights+threshold_no_newfeat score=0.6050 +- 0.048 AUC=0.6834 F1=0.5265 MCC=0.3632 nfeat=60   (121s)
+weights+threshold_newfeat_only score=0.5485 +- 0.046 AUC=0.6422 F1=0.4548 MCC=0.2694 nfeat=44   (86s)
+no_new_features_ref  score=0.6137 +- 0.048 AUC=0.6886 F1=0.5389 MCC=0.3802 nfeat=60   (117s)
+regime_split         score=0.6048 +- 0.048 AUC=0.6813 F1=0.5283 MCC=0.3611 nfeat=60   (63s)
+
+| variant | #feat | AUC | Macro-F1 | score | std | MCC | time |
+|---|---|---|---|---|---|---|---|
+| reference | 60 | 0.6886 | 0.5389 | 0.6137 | 0.0480 | 0.3802 | 117s |
+| calibrated | 60 | 0.6886 | 0.5389 | 0.6137 | 0.0480 | 0.3802 | 114s |
+| threshold_decision | 60 | 0.6917 | 0.5377 | 0.6147 | 0.0486 | 0.3816 | 117s |
+| weights_only | 60 | 0.6841 | 0.5277 | 0.6059 | 0.0485 | 0.3641 | 115s |
+| weights+threshold | 60 | 0.6834 | 0.5265 | 0.6050 | 0.0476 | 0.3632 | 135s |
+| weights+threshold_no_newfeat | 60 | 0.6834 | 0.5265 | 0.6050 | 0.0476 | 0.3632 | 121s |
+| weights+threshold_newfeat_only | 44 | 0.6422 | 0.4548 | 0.5485 | 0.0464 | 0.2694 | 86s |
+| no_new_features_ref | 60 | 0.6886 | 0.5389 | 0.6137 | 0.0480 | 0.3802 | 117s |
+| regime_split | 60 | 0.6813 | 0.5283 | 0.6048 | 0.0482 | 0.3611 | 63s |
+
+wrote reports/ablation_review.json

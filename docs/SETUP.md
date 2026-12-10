@@ -62,10 +62,18 @@ python training/select.py --data data/train_benchmark_1.csv
 # 5. build the package and evaluate it once on the untouched hold-out tail
 python training/finalize.py --data data/train_benchmark_1.csv
 
-# 6. assemble the markdown report from the JSON logs
+# 6. audits and the review-proposal A/B experiments
+python tools/audit.py                     # metrics, splitter purging, label-span estimate
+python tools/leakage_check.py             # past-only feature vs future-path check
+python tools/weights.py                   # Lopez de Prado sample-weight diagnostics
+python training/ablation_review.py        # calibration / thresholds / weights / regimes
+python training/ablation_review.py --split cpcv --groups 4 --only reference,threshold_decision \
+    --max-folds 6                          # confirmation on combinatorial purged CV
+
+# 7. assemble the markdown report from the JSON logs
 python tools/report.py
 
-# 7. contract tests / official-style replay of the built package
+# 8. contract tests / official-style replay of the built package
 python tests/test_model_package.py
 python ea_sdk/replay.py --package submission/package --data data/train_benchmark_1.csv
 ```
@@ -96,3 +104,5 @@ fold boundaries it used.
 | package inference (per row) | 5.4 ms | 12k rows in 70 s ≪ 20 min limit |
 | package size | 1.33 MB (zip 1.32 MB) | HistGradientBoosting, 60 features |
 | memory | < 400 MB peak | 2 cores |
+| `tools/audit.py` | 7 s | metric identity + split audit + horizon estimate |
+| `training/ablation_review.py` (9 variants x 3 folds) | 35 min | 5-fold CPCV confirmation adds ~20 min |

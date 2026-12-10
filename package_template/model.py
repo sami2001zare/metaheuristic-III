@@ -121,6 +121,51 @@ def compute_last_row(A: np.ndarray, tmin: np.ndarray, tsec: np.ndarray, cfg: dic
     feats["xsec__vr"] = s20m / s100m if np.isfinite(s20m) and np.isfinite(s100m) and s100m > eps else np.nan
     feats["xsec__absmean"] = _nan_stat(np.nanmean, np.abs(z_cur)) if C else np.nan
 
+    # --- volatility-normalised ("ATR-style") family -------------------------------
+    # The inputs here are already returns / z-scores, not raw OHLCV, so there is no true
+    # ATR to divide by.  The equivalent, and the one the literature recommends, is to put
+    # every quantity in units of *current volatility*: the trailing 20-bar standard
+    # deviation of each input is the ATR analogue, so "move / vol" is "range / ATR".
+    s20_all, s100_all = stats[20][1], stats[100][1]
+    vol_med = _nan_stat(np.nanmedian, s20_all) if C else np.nan
+    for j, col in enumerate(cfg["feature_columns"]):
+        vol20 = float(s20_all[j])
+        vol100 = float(s100_all[j])
+        cur_j = float(cur[j])
+        feats[f"{col}__voln_1"] = cur_j / vol20 if vol20 > eps else np.nan
+        if m >= 6:
+            move5 = cur_j - float(A[m - 6, j])
+            feats[f"{col}__voln_5"] = move5 / vol20 if vol20 > eps else np.nan
+            feats[f"{col}__voln_20"] = (cur_j - float(A[m - 21, j])) / vol20 if m >= 21 and vol20 > eps else np.nan
+        else:
+            feats[f"{col}__voln_5"] = np.nan
+            feats[f"{col}__voln_20"] = np.nan
+        # expansion / contraction of volatility, normalised by its own level
+        feats[f"{col}__vratio"] = vol20 / vol100 if vol100 > eps else np.nan
+    # battery of volatility-regime features, all cross-sectional and point-in-time
+    feats["vol__level"] = vol_med
+    feats["vol__z250"] = ((vol_med - _nan_stat(np.nanmedian, stats[250][1]))
+                          / max(_nan_stat(np.nanmedian, stats[250][1]), eps)
+                          if m >= 250 and np.isfinite(vol_med) else np.nan)
+    feats["vol__trend"] = (vol_med / max(_nan_stat(np.nanmedian, stats[100][1]), eps) - 1.0
+                           if np.isfinite(vol_med) else np.nan)
+    # regime flags: high-vol / low-vol relative to the 250-bar reference, and a
+    # risk-on / risk-off tilt from the sign of the cross-sectional mean return
+    ref = _nan_stat(np.nanmedian, stats[250][1]) if m >= 250 else np.nan
+    if np.isfinite(vol_med) and np.isfinite(ref) and ref > eps:
+        ratio = vol_med / ref
+        feats["regime__highvol"] = float(ratio > 1.25)
+        feats["regime__lowvol"] = float(ratio < 0.8)
+        feats["regime__volratio"] = float(ratio)
+    else:
+        feats["regime__highvol"] = np.nan
+        feats["regime__lowvol"] = np.nan
+        feats["regime__volratio"] = np.nan
+    feats["regime__trend"] = (_nan_stat(np.nanmean, cur) /
+                              max(_nan_stat(np.nanstd, cur), eps)) if m >= 20 and C else np.nan
+    feats["regime__absret"] = (np.abs(_nan_stat(np.nanmean, cur)) /
+                               max(_nan_stat(np.nanmean, np.abs(cur)), eps)) if C else np.nan
+
     # --- calendar / session features ---------------------------------------------
     tod = tmin[-1]
     feats["time__tod_sin"] = np.sin(2 * np.pi * tod / 1440.0) if np.isfinite(tod) else np.nan
@@ -207,7 +252,10 @@ def feature_names(cfg: dict) -> list:
         names += [f"{col}__pos50"]
         names += [f"{col}__mom{w}" for w in (5, 20, 60)]
         names += [f"{col}__vr"]
+        names += [f"{col}__voln_1", f"{col}__voln_5", f"{col}__voln_20", f"{col}__vratio"]
     names += [
+        "vol__level", "vol__z250", "vol__trend",
+        "regime__highvol", "regime__lowvol", "regime__volratio", "regime__trend", "regime__absret",
         "xsec__mean",
         "xsec__disp",
         "xsec__dmean",

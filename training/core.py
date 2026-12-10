@@ -178,6 +178,23 @@ def make_estimator(params: dict, seed: int, n_jobs: int = 2, light: float = 1.0)
 # ---------------------------------------------------------------------------------
 # fit / predict
 # ---------------------------------------------------------------------------------
+def _maybe_calibrate(pipe, X, y, method: str, seed: int, fit_kw: dict):
+    """Wrap the fitted pipeline in ``CalibratedClassifierCV`` (prefit, cv='prefit').
+
+    Calibration maps the raw scores to probabilities; on its own it cannot change an
+    ``argmax`` decision, but it makes the *offsets* (per-class thresholds) mean the same
+    thing across folds and models, which is what the decision re-weighting needs.
+    """
+    from sklearn.calibration import CalibratedClassifierCV
+
+    try:
+        cal = CalibratedClassifierCV(pipe, method=method, cv="prefit")
+        cal.fit(X, y, **fit_kw)
+        return cal
+    except Exception:  # noqa: BLE001 - calibration is an enhancement, never a hard failure
+        return pipe
+
+
 def _final_step(pipe):
     return pipe.steps[-1][1]
 
@@ -192,7 +209,8 @@ def _set_threads(est, n_jobs: int):
 
 
 def fit_predict(Xtr, ytr, Xev, params: dict, seed: int = 0, n_jobs: int = 2,
-                balanced: bool = True, light: float = 1.0) -> tuple:
+                balanced: bool = True, light: float = 1.0, sample_weight=None,
+                calibrate: str | None = "sigmoid") -> tuple:
     """Fit on ``(Xtr, ytr)``; return ``(proba_eval (n,3), pipeline, imputer_fill)``.
 
     ``proba_eval`` columns are ordered (-1, 0, 1); the pipeline is the complete
@@ -208,18 +226,40 @@ def fit_predict(Xtr, ytr, Xev, params: dict, seed: int = 0, n_jobs: int = 2,
     pipe = make_pipeline(est, scale=scale)
 
     ytr_fit = (np.asarray(ytr) + 1).astype(int) if params["model"] in EXTENDED_ZOO else np.asarray(ytr)
-    pipe.fit(Xtr, ytr_fit)
+    fit_kw = {}
+    if sample_weight is not None:
+        sw = np.asarray(sample_weight, dtype=float)
+        if sw.shape[0] == len(ytr_fit) and np.isfinite(sw).all():
+            fit_kw["clf__sample_weight"] = sw
+    pipe.fit(Xtr, ytr_fit, **fit_kw)
+    if calibrate:
+        pipe = _maybe_calibrate(pipe, Xtr, ytr_fit, calibrate, seed, fit_kw)
 
     proba = np.full((len(Xev), 3), 1e-9)
     p = pipe.predict_proba(Xev)
-    classes = np.asarray(_final_step(pipe).classes_, dtype=int)
-    if params["model"] in EXTENDED_ZOO:
-        classes = classes - 1
+    classes = np.asarray(proba_classes(pipe), dtype=int)
     for k, c in enumerate(classes):
         proba[:, int(np.searchsorted(np.asarray(LABELS), int(c)))] = p[:, k]
-    fill = pipe.named_steps["impute"].statistics_
-    fill = np.where(np.isfinite(fill), fill, 0.0)
+    try:
+        fill = pipe.named_steps["impute"].statistics_
+        fill = np.where(np.isfinite(fill), fill, 0.0)
+    except Exception:  # noqa: BLE001
+        fill = np.zeros(Xtr.shape[1])
     return proba, pipe, fill
+
+
+def proba_classes(pipe) -> np.ndarray:
+    """Class labels in the order of ``predict_proba`` columns, mapped to {-1, 0, 1}."""
+    est = pipe
+    while hasattr(est, "calibrated_classifiers_"):
+        est = est.calibrated_classifiers_[0].estimator
+    while hasattr(est, "steps"):
+        est = est.steps[-1][1]
+    classes = np.asarray(getattr(est, "classes_", LABELS), dtype=int)
+    # xgboost/lightgbm were fitted on label+1
+    if classes.min() >= 0 and classes.max() >= 2 and set(np.unique(classes)) <= {0, 1, 2}:
+        classes = classes - 1
+    return np.sort(classes)
 
 
 def decide(proba: np.ndarray, offsets: np.ndarray) -> np.ndarray:
@@ -262,7 +302,9 @@ def fit_offsets(proba: np.ndarray, y: np.ndarray, seed: int = 0) -> np.ndarray:
 # ---------------------------------------------------------------------------------
 def fold_train_eval(X, y, train_pos, eval_pos, params: dict, seed: int = 0,
                     tune_offsets: bool = True, n_jobs: int = 2, val_tail: float = 0.25,
-                    balanced: bool = True, light: float = 1.0) -> dict:
+                    balanced: bool = True, light: float = 1.0,
+                    sample_weight=None, calibrate: str | None = "sigmoid",
+                    decision: str = "offset") -> dict:
     """Train on ``train_pos``, evaluate on ``eval_pos`` with purged offset tuning.
 
     The offset search uses the last ``val_tail`` share of the *training* rows (never
@@ -270,20 +312,29 @@ def fold_train_eval(X, y, train_pos, eval_pos, params: dict, seed: int = 0,
     """
     train_pos = np.asarray(train_pos)
     eval_pos = np.asarray(eval_pos)
+    offsets = np.zeros(3)
+    thresholds = np.full(3, 1.0 / 3.0)
     if tune_offsets and len(train_pos) > 500:
         cut = int(len(train_pos) * (1 - val_tail))
         inner_tr, inner_va = train_pos[:cut], train_pos[cut:]
-        p_va, _, _ = fit_predict(X[inner_tr], y[inner_tr], X[inner_va], params, seed=seed,
-                                 n_jobs=n_jobs, balanced=balanced, light=light)
+        sw_in = None if sample_weight is None else np.asarray(sample_weight)[:cut]
+        # out-of-fold scores for the tuning rows: no in-sample inflation
+        p_va = oof_predict(X, y, inner_tr, inner_va, params, seed=seed, n_jobs=n_jobs,
+                           sample_weight=sw_in, calibrate=calibrate, light=light)
         offsets = fit_offsets(p_va, y[inner_va], seed=seed)
-    else:
-        offsets = np.zeros(3)
+        thresholds = fit_thresholds(p_va, y[inner_va], seed=seed)
 
     proba, pipe, fill = fit_predict(X[train_pos], y[train_pos], X[eval_pos], params, seed=seed,
-                                    n_jobs=n_jobs, balanced=balanced, light=light)
-    pred = decide(proba, offsets)
+                                    n_jobs=n_jobs, balanced=balanced, light=light,
+                                    sample_weight=sample_weight, calibrate=calibrate)
+    if decision == "threshold":
+        pred = binary_offset_decision(proba, thresholds)
+    else:
+        pred = decide(proba, offsets)
     met = metrics.evaluate(y[eval_pos], pred)
     met["offsets"] = offsets.tolist()
+    met["thresholds"] = thresholds.tolist()
+    met["decision"] = decision
     met["proba"] = proba
     met["pred"] = pred
     met["eval_pos"] = eval_pos
@@ -301,3 +352,75 @@ def aggregate(fold_metrics: list) -> dict:
         out[k + "_std"] = float(np.std(vals))
     out["n_folds"] = len(fold_metrics)
     return out
+
+
+# ---------------------------------------------------------------------------------
+# out-of-fold predictions (for threshold tuning that never sees in-sample scores)
+# ---------------------------------------------------------------------------------
+def oof_predict(X, y, train_pos, eval_pos, params: dict, seed: int = 0, n_jobs: int = 2,
+                folds: int = 3, sample_weight: np.ndarray | None = None,
+                calibrate: str | None = "sigmoid", light: float = 1.0) -> np.ndarray:
+    """Out-of-fold probabilities for ``eval_pos``.
+
+    The evaluation rows are split into ``folds`` consecutive chunks; each chunk is predicted
+    by a model fitted on ``train_pos`` plus the *other* chunks.  Chunks are separated from
+    their in-fold training data by nothing but the row gap implied by the fold layout, so we
+    keep the caller's purged ``train_pos`` untouched and simply never let a chunk be
+    predicted by a model that saw it.
+    """
+    eval_pos = np.asarray(eval_pos, dtype=int)
+    train_pos = np.asarray(train_pos, dtype=int)
+    proba = np.full((len(eval_pos), 3), np.nan)
+    if len(eval_pos) == 0:
+        return proba
+    chunks = np.array_split(np.arange(len(eval_pos)), max(2, int(folds)))
+    sw_all = None
+    if sample_weight is not None:
+        sw_all = np.asarray(sample_weight, dtype=float)
+    for i, chunk_idx in enumerate(chunks):
+        held = eval_pos[chunk_idx]
+        other = np.concatenate([c for j, c in enumerate(chunks) if j != i]) if len(chunks) > 1 else np.array([], dtype=int)
+        fit_pos = np.concatenate([train_pos, eval_pos[other]])
+        sw = sw_all[: len(train_pos)] if sw_all is not None else None
+        if sw is not None and len(other):
+            sw = np.concatenate([sw, np.ones(len(eval_pos[other]))])
+        p, _, _ = fit_predict(X[fit_pos], y[fit_pos], X[held], params, seed=seed + i,
+                              n_jobs=n_jobs, sample_weight=sw, calibrate=calibrate, light=light)
+        proba[chunk_idx] = p
+    return proba
+
+
+def binary_offset_decision(proba: np.ndarray, thresholds: np.ndarray) -> np.ndarray:
+    """One-vs-rest thresholding with a fallback: predict c only if ``p_c > T_c``.
+
+    This is the alternative decision rule from the review: instead of a single argmax with
+    log-prior offsets, each class gets its own threshold.  If no class clears its threshold
+    (or several do), fall back to the best margin ``p_c - T_c``, which is continuous in the
+    probabilities and therefore stable under small changes in calibration.
+    """
+    proba = np.asarray(proba, dtype=float)
+    T = np.asarray(thresholds, dtype=float).reshape(1, 3)
+    margin = proba - T
+    return np.asarray(LABELS)[np.argmax(margin, axis=1)]
+
+
+def fit_thresholds(proba: np.ndarray, y: np.ndarray, seed: int = 0) -> np.ndarray:
+    """Per-class thresholds maximising the official score on OOF probabilities."""
+    if len(y) == 0:
+        return np.full(3, 1.0 / 3.0)
+
+    def objective(T):
+        pred = binary_offset_decision(proba, T)
+        return -(metrics.score_variants(y, pred)["score_mean"] + 0.05 * metrics.mcc(y, pred))
+
+    base = np.full(3, 1.0 / 3.0)
+    best, best_val = base, objective(base)
+    for t in (0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5):
+        v = objective(np.full(3, t))
+        if v < best_val:
+            best, best_val = np.full(3, t), v
+    res = minimize(objective, best, method="Nelder-Mead",
+                   options={"xatol": 1e-3, "fatol": 1e-4, "maxiter": 600})
+    if res.fun < best_val:
+        best = np.clip(res.x, 0.01, 0.99)
+    return np.asarray(best, dtype=float)

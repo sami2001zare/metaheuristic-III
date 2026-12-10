@@ -1,6 +1,6 @@
 # Phase 1 report — three-class (-1/0/1) classification
 
-_Generated 2026-12-09 17:51 by `tools/report.py` from the JSON logs in
+_Generated 2026-12-10 16:08 by `tools/report.py` from the JSON logs in
 `reports/`. Every number is reproducible with the commands in `docs/SETUP.md`._
 
 ## 1. Baselines
@@ -103,7 +103,7 @@ The GA scores genomes on a cheap proxy (subsampled rows, half-size ensembles). S
 
 ## 7. Shipped package and hold-out evaluation
 
-* built 2026-12-09T17:50:17 from **ea_run.json champion**
+* built 2026-12-10T16:05:09 from **selection.json (mask converted by name)**
 * model: `hgb` with 60 features, package size 1.33 MB
 * class offsets (log-prior shift −1/0/+1): [0.0, 0.426, 0.0]
 
@@ -111,33 +111,110 @@ Hold-out replay (`guide` split, purged, 288-row warm-up):
 
 | metric | mean | std | mean ± std |
 |---|---|---|---|
-| auc | 0.6924 | 0.0000 | 0.6924 ± 0.0000 |
-| macro_f1 | 0.5911 | 0.0000 | 0.5911 ± 0.0000 |
-| score_mean | 0.6418 | 0.0000 | 0.6418 ± 0.0000 |
-| score_product | 0.4093 | 0.0000 | 0.4093 ± 0.0000 |
-| score_hmean | 0.6378 | 0.0000 | 0.6378 ± 0.0000 |
-| mcc | 0.4060 | 0.0000 | 0.4060 ± 0.0000 |
-| balanced_accuracy | 0.5840 | 0.0000 | 0.5840 ± 0.0000 |
+| auc | 0.6909 | 0.0000 | 0.6909 ± 0.0000 |
+| macro_f1 | 0.5890 | 0.0000 | 0.5890 ± 0.0000 |
+| score_mean | 0.6400 | 0.0000 | 0.6400 ± 0.0000 |
+| score_product | 0.4069 | 0.0000 | 0.4069 ± 0.0000 |
+| score_hmean | 0.6359 | 0.0000 | 0.6359 ± 0.0000 |
+| mcc | 0.4092 | 0.0000 | 0.4092 ± 0.0000 |
+| balanced_accuracy | 0.5810 | 0.0000 | 0.5810 ± 0.0000 |
 
-Block 48000..60000 (5.078 ms/row, 66s total):
+Block 48000..60000 (5.25 ms/row, 69s total):
 
 Confusion matrix (rows = truth, cols = predicted −1/0/1):
 
 ```
-  [3182, 1442, 299]
-  [871, 3272, 465]
-  [183, 1093, 835]
+  [3129, 1524, 270]
+  [807, 3398, 403]
+  [167, 1163, 781]
 ```
 
 | class | precision | recall | F1 | support | predicted |
 |---|---|---|---|---|---|
-| -1 | 0.7512 | 0.6464 | 0.6948 | 4923 | 4236 |
-| 0 | 0.5635 | 0.7101 | 0.6283 | 4608 | 5807 |
-| 1 | 0.5222 | 0.3955 | 0.4501 | 2111 | 1599 |
+| -1 | 0.7626 | 0.6356 | 0.6933 | 4923 | 4103 |
+| 0 | 0.5584 | 0.7374 | 0.6356 | 4608 | 6085 |
+| 1 | 0.5371 | 0.3700 | 0.4381 | 2111 | 1454 |
 
-Prediction distribution: {'-1': 4236, '0': 5807, '1': 1599}  |  truth: {'-1': 4923, '0': 4608, '1': 2111}  |  accuracy 0.6261
+Prediction distribution: {'-1': 4103, '0': 6085, '1': 1454}  |  truth: {'-1': 4923, '0': 4608, '1': 2111}  |  accuracy 0.6277
 
-## 8. Conclusions
+## 8. Audit: metrics, splits, label span
+
+**Metric identity** (200 random prediction sets):
+
+| comparison | max abs diff |
+|---|---|
+| auc_vs_sklearn | 2.22e-16 |
+| auc_vs_closed_form | 2.22e-16 |
+| f1_vs_sklearn | 2.22e-16 |
+| mcc_vs_sklearn | 0.00e+00 |
+
+→ hard-label OVR AUC == mean per-class (TPR+TNR)/2 == balanced accuracy.
+
+**Splitter purging:**
+
+| splitter | check |
+|---|---|
+| walk_forward | {'folds': 4, 'purged': True, 'min_gap': 600} |
+| walk_forward_horizon | {'folds': 4, 'purged': True} |
+| purged_kfold | {'folds': 4, 'purged': True, 'embargo': 100} |
+| guide_baseline | {'train_end': 47399, 'val_start': 48000, 'gap': 600, 'matches_guide_snippet': True} |
+
+→ all purged: **True**.
+
+**Label span:** proxy column `ma_gap`, mutual information peaks at k=99 (MI 0.518); 90 % of peak reached at **78 bars**. The 600-row purge is therefore longer than the label window.
+
+## 9. Leakage self-check
+
+Strongest **past-only** single features vs the label:
+
+| feature | one-vs-rest AUC |
+|---|---|
+| ma_gap__z100 | 0.625 |
+| trend_50__z100 | 0.622 |
+| ma_gap__mom60 | 0.620 |
+| ma_gap__pos50 | 0.618 |
+| trend_50__mom60 | 0.616 |
+| range_pos__z100 | 0.611 |
+| trend_50__raw | 0.611 |
+| range_pos__raw | 0.611 |
+
+Chance level from shuffled labels: **0.502**. Mechanical leakage suspected: **False**.
+
+The label is a *forward* quantity (triple barrier), so by construction it correlates with the future path — that correlation is the target, not a leak, and no feature can use it:
+
+| audit-only quantity | corr with label |
+|---|---|
+| future 12-bar return | +0.604 |
+| future 30-bar return | +0.735 |
+| future 78-bar return | +0.735 |
+| future 120-bar return | +0.597 |
+
+## 10. Review proposals A/B (purged walk-forward)
+
+| variant | #feat | AUC | Macro-F1 | score | std | MCC | time |
+|---|---|---|---|---|---|---|---|
+| reference | 60 | 0.6886 | 0.5389 | 0.6137 | 0.048 | 0.3802 | 117s |
+| calibrated | 60 | 0.6886 | 0.5389 | 0.6137 | 0.048 | 0.3802 | 114s |
+| threshold_decision | 60 | 0.6917 | 0.5377 | 0.6147 | 0.049 | 0.3816 | 117s |
+| weights_only | 60 | 0.6841 | 0.5277 | 0.6059 | 0.049 | 0.3641 | 115s |
+| weights+threshold | 60 | 0.6834 | 0.5265 | 0.6050 | 0.048 | 0.3632 | 135s |
+| weights+threshold_no_newfeat | 60 | 0.6834 | 0.5265 | 0.6050 | 0.048 | 0.3632 | 121s |
+| weights+threshold_newfeat_only | 44 | 0.6422 | 0.4548 | 0.5485 | 0.046 | 0.2694 | 86s |
+| no_new_features_ref | 60 | 0.6886 | 0.5389 | 0.6137 | 0.048 | 0.3802 | 117s |
+| regime_split | 60 | 0.6813 | 0.5283 | 0.6048 | 0.048 | 0.3611 | 63s |
+
+Δ score vs `reference`: **calibrated** +0.0000, **threshold_decision** +0.0010, **weights_only** -0.0078, **weights+threshold** -0.0088, **weights+threshold_no_newfeat** -0.0088, **weights+threshold_newfeat_only** -0.0652, **no_new_features_ref** +0.0000, **regime_split** -0.0089
+
+## 11. CPCV confirmation of the decision rule
+
+CPCV with 6 folds (purged 600 rows, 100-row embargo):
+
+| variant | #feat | AUC | Macro-F1 | score | std |
+|---|---|---|---|---|---|
+| reference | 60 | 0.6781 | 0.5573 | 0.6177 | 0.006 |
+| threshold_decision | 60 | 0.6749 | 0.5599 | 0.6174 | 0.007 |
+
+## 12. Conclusions
 
 * Validation is purged and back-to-front only; the final hold-out tail is touched once.
 * Features are causal by construction (train and inference share one implementation) and

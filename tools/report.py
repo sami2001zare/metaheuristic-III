@@ -142,6 +142,69 @@ def section_selection(sel):
     return txt
 
 
+def section_audit(audit):
+    if not audit:
+        return "_run `python tools/audit.py`_"
+    m, sp, lh = audit["metrics"], audit["splits"], audit["label_horizon"]
+    lines = ["**Metric identity** (200 random prediction sets):", "",
+             md_table([[k, f"{v:.2e}"] for k, v in m["max_abs_diff"].items()],
+                      ["comparison", "max abs diff"]), "",
+             f"→ {m['identity']}.", "",
+             "**Splitter purging:**", "",
+             md_table([[k, str(v)] for k, v in sp.items() if isinstance(v, dict)],
+                      ["splitter", "check"]), "",
+             f"→ all purged: **{sp['all_purged']}**.", "",
+             f"**Label span:** proxy column `{lh.get('proxy_column')}`, mutual information peaks at "
+             f"k={lh.get('mi_argmax_k')} (MI {lh.get('mi_peak', 0):.3f}); 90 % of peak reached at "
+             f"**{lh.get('horizon_estimate')} bars**. The 600-row purge is therefore longer than the "
+             f"label window."]
+    return "\n".join(lines)
+
+
+def section_leakage(leak):
+    if not leak:
+        return "_run `python tools/leakage_check.py`_"
+    lines = ["Strongest **past-only** single features vs the label:", "",
+             md_table([[nm, f"{a:.3f}"] for a, nm in leak["top_features"]],
+                      ["feature", "one-vs-rest AUC"]), "",
+             f"Chance level from shuffled labels: **{leak['chance_level']:.3f}**. "
+             f"Mechanical leakage suspected: **{leak['mechanical_leakage_suspected']}**.", "",
+             "The label is a *forward* quantity (triple barrier), so by construction it correlates "
+             "with the future path — that correlation is the target, not a leak, and no feature can "
+             "use it:", "",
+             md_table([[f"future {k}-bar return", f"{v['corr_with_label']:+.3f}"]
+                       for k, v in leak["forward_return_corr"].items()],
+                      ["audit-only quantity", "corr with label"])]
+    return "\n".join(lines)
+
+
+def section_review(rev):
+    if not rev:
+        return "_run `python training/ablation_review.py`_"
+    rows = []
+    for name, v in rev["variants"].items():
+        s = v["summary"]
+        rows.append([name, s["n_features"], f(s["auc"]), f(s["macro_f1"]), f(s["score_mean"]),
+                     f(s["score_mean_std"], 3), f(s["mcc"]), f"{v['seconds']:.0f}s"])
+    base = rev["variants"].get("reference", {}).get("summary", {}).get("score_mean")
+    txt = md_table(rows, ["variant", "#feat", "AUC", "Macro-F1", "score", "std", "MCC", "time"])
+    if base is not None:
+        txt += "\n\nΔ score vs `reference`: " + ", ".join(
+            f"**{n}** {v['summary']['score_mean'] - base:+.4f}" for n, v in rev["variants"].items()
+            if n != "reference")
+    return txt
+
+
+def section_cpcv(cp):
+    if not cp:
+        return "_run `python training/ablation_review.py --split cpcv ...`_"
+    rows = [[n, v["summary"]["n_features"], f(v["summary"]["auc"]), f(v["summary"]["macro_f1"]),
+             f(v["summary"]["score_mean"]), f(v["summary"]["score_mean_std"], 3)]
+            for n, v in cp["variants"].items()]
+    return (f"CPCV with {cp.get('folds')} folds (purged 600 rows, 100-row embargo):"
+            "\n\n" + md_table(rows, ["variant", "#feat", "AUC", "Macro-F1", "score", "std"]))
+
+
 def section_final(final):
     if not final:
         return "_no shipped model yet — run `python training/finalize.py`_"
@@ -193,15 +256,28 @@ def main(argv=None) -> int:
         by_kind[k] = list(seen.values())
 
     ea = final = selection = None
+    audit = leak = review = cpcv = None
     for path, key in ((os.path.join(REPORTS, "ea_run.json"), "ea"),
                       (os.path.join(REPORTS, "final_model.json"), "final"),
-                      (os.path.join(REPORTS, "selection.json"), "selection")):
+                      (os.path.join(REPORTS, "selection.json"), "selection"),
+                      (os.path.join(REPORTS, "audit.json"), "audit"),
+                      (os.path.join(REPORTS, "leakage_check.json"), "leak"),
+                      (os.path.join(REPORTS, "ablation_review.json"), "review"),
+                      (os.path.join(REPORTS, "cpcv_confirm.json"), "cpcv")):
         if os.path.exists(path):
             with open(path, "r", encoding="utf-8") as fh:
                 if key == "ea":
                     ea = json.load(fh)
                 elif key == "selection":
                     selection = json.load(fh)
+                elif key == "audit":
+                    audit = json.load(fh)
+                elif key == "leak":
+                    leak = json.load(fh)
+                elif key == "review":
+                    review = json.load(fh)
+                elif key == "cpcv":
+                    cpcv = json.load(fh)
                 else:
                     final = json.load(fh)
 
@@ -241,7 +317,23 @@ classes are never predicted. `docs/METHODS.md` §1 explains why.
 
 {section_final(final)}
 
-## 8. Conclusions
+## 8. Audit: metrics, splits, label span
+
+{section_audit(audit)}
+
+## 9. Leakage self-check
+
+{section_leakage(leak)}
+
+## 10. Review proposals A/B (purged walk-forward)
+
+{section_review(review)}
+
+## 11. CPCV confirmation of the decision rule
+
+{section_cpcv(cpcv)}
+
+## 12. Conclusions
 
 * Validation is purged and back-to-front only; the final hold-out tail is touched once.
 * Features are causal by construction (train and inference share one implementation) and

@@ -205,6 +205,65 @@ def test_splits_are_purged():
     assert tr.max() == ev.min() - 600 - 1
 
 
+# ---------------------------------------------------------------------------------
+# tests added with the review round
+# ---------------------------------------------------------------------------------
+def test_calibration_does_not_change_argmax():
+    """Calibration is monotone per class, so the argmax decision must be unchanged."""
+    from training import core
+
+    rng = np.random.default_rng(0)
+    X = rng.standard_normal((1500, 8)).astype(np.float32)
+    y = rng.choice([-1, 0, 1], size=1500, p=[0.45, 0.4, 0.15])
+    params = dict(core.DEFAULTS, model="hgb", n_estimators=40)
+    p_raw, _, _ = core.fit_predict(X[:1000], y[:1000], X[1000:], params, calibrate=None)
+    p_cal, _, _ = core.fit_predict(X[:1000], y[:1000], X[1000:], params, calibrate="sigmoid")
+    assert np.mean(core.decide(p_raw, np.zeros(3)) == core.decide(p_cal, np.zeros(3))) > 0.99
+    assert np.allclose(p_cal.sum(axis=1), 1.0, atol=1e-6)
+
+
+def test_champion_columns_roundtrip():
+    """A champion must be recoverable from column names even if the mask is stale."""
+    from training.champion import load_champion
+
+    champ = load_champion(
+        os.path.join(REPO, "data", "train_benchmark_1.csv")) if os.path.exists(
+        os.path.join(REPO, "data", "train_benchmark_1.csv")) else None
+    if champ is None or champ["columns"] is None:
+        return
+    from training.data import build_dataset
+
+    ds = build_dataset(os.path.join(REPO, "data", "train_benchmark_1.csv"), verbose=False)
+    assert len(champ["columns"]) > 0
+    assert all(c in set(ds.names) for c in champ["columns"]), "champion names must exist"
+
+
+def test_cpcv_purges():
+    from ea_sdk import splits
+
+    pairs = splits.cpcv(20000, n_groups=4, n_test_groups=2, purge=600, embargo=100, min_train=500)
+    assert pairs, "cpcv produced no folds"
+    for tr, ev in pairs:
+        assert len(np.intersect1d(tr, ev)) == 0
+        # no training row may sit within the purge window *before* a test block it precedes
+        for start in np.unique(ev[np.insert(np.diff(ev) > 1, 0, True)]):
+            before = tr[(tr < start) & (tr > start - 600 - 1)]
+            assert before.size == 0, f"row {before} is inside the purge gap before {start}"
+
+
+def test_weights_are_fold_local_and_normalised():
+    from training.weights import weights_for_positions
+
+    df = make_frame(3000, seed=1)
+    pos = np.arange(0, 2000)
+    w = weights_for_positions(df, pos, horizon=78, half_life=500)
+    assert w.shape == (2000,)
+    assert abs(w.mean() - 1.0) < 0.05
+    assert np.isfinite(w).all() and (w > 0).all()
+    # time decay must make the last rows heavier than the first ones
+    assert w[-100:].mean() > w[:100].mean()
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0
