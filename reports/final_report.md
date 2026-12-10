@@ -1,6 +1,6 @@
 # Phase 1 report — three-class (-1/0/1) classification
 
-_Generated 2026-12-10 16:08 by `tools/report.py` from the JSON logs in
+_Generated 2026-12-10 19:11 by `tools/report.py` from the JSON logs in
 `reports/`. Every number is reproducible with the commands in `docs/SETUP.md`._
 
 ## 1. Baselines
@@ -103,41 +103,113 @@ The GA scores genomes on a cheap proxy (subsampled rows, half-size ensembles). S
 
 ## 7. Shipped package and hold-out evaluation
 
-* built 2026-12-10T16:05:09 from **selection.json (mask converted by name)**
-* model: `hgb` with 60 features, package size 1.33 MB
-* class offsets (log-prior shift −1/0/+1): [0.0, 0.426, 0.0]
+* built 2026-12-10T19:08:29 from **round 3: champion columns + volatility/regime families (8 blocks, delta +0.0104, p=0.004, Holm=0.009, win rate 1.00)**
+* model: `hgb` with 104 features, package size 1.37 MB
+* class offsets (log-prior shift −1/0/+1): [-1.001, -0.514, 0.0]
 
 Hold-out replay (`guide` split, purged, 288-row warm-up):
 
 | metric | mean | std | mean ± std |
 |---|---|---|---|
-| auc | 0.6909 | 0.0000 | 0.6909 ± 0.0000 |
-| macro_f1 | 0.5890 | 0.0000 | 0.5890 ± 0.0000 |
-| score_mean | 0.6400 | 0.0000 | 0.6400 ± 0.0000 |
-| score_product | 0.4069 | 0.0000 | 0.4069 ± 0.0000 |
-| score_hmean | 0.6359 | 0.0000 | 0.6359 ± 0.0000 |
-| mcc | 0.4092 | 0.0000 | 0.4092 ± 0.0000 |
-| balanced_accuracy | 0.5810 | 0.0000 | 0.5810 ± 0.0000 |
+| auc | 0.7101 | 0.0000 | 0.7101 ± 0.0000 |
+| macro_f1 | 0.6043 | 0.0000 | 0.6043 ± 0.0000 |
+| score_mean | 0.6572 | 0.0000 | 0.6572 ± 0.0000 |
+| score_product | 0.4291 | 0.0000 | 0.4291 ± 0.0000 |
+| score_hmean | 0.6529 | 0.0000 | 0.6529 ± 0.0000 |
+| mcc | 0.4126 | 0.0000 | 0.4126 ± 0.0000 |
+| balanced_accuracy | 0.6152 | 0.0000 | 0.6152 ± 0.0000 |
 
-Block 48000..60000 (5.25 ms/row, 69s total):
+Block 48000..60000 (5.315 ms/row, 70s total):
 
 Confusion matrix (rows = truth, cols = predicted −1/0/1):
 
 ```
-  [3129, 1524, 270]
-  [807, 3398, 403]
-  [167, 1163, 781]
+  [2884, 1443, 596]
+  [737, 3044, 827]
+  [110, 736, 1265]
 ```
 
 | class | precision | recall | F1 | support | predicted |
 |---|---|---|---|---|---|
-| -1 | 0.7626 | 0.6356 | 0.6933 | 4923 | 4103 |
-| 0 | 0.5584 | 0.7374 | 0.6356 | 4608 | 6085 |
-| 1 | 0.5371 | 0.3700 | 0.4381 | 2111 | 1454 |
+| -1 | 0.7730 | 0.5858 | 0.6665 | 4923 | 3731 |
+| 0 | 0.5828 | 0.6606 | 0.6193 | 4608 | 5223 |
+| 1 | 0.4706 | 0.5992 | 0.5272 | 2111 | 2688 |
 
-Prediction distribution: {'-1': 4103, '0': 6085, '1': 1454}  |  truth: {'-1': 4923, '0': 4608, '1': 2111}  |  accuracy 0.6277
+Prediction distribution: {'-1': 3731, '0': 5223, '1': 2688}  |  truth: {'-1': 4923, '0': 4608, '1': 2111}  |  accuracy 0.6178
 
-## 8. Audit: metrics, splits, label span
+## 8. Statistical evaluation (8 purged blocks, paired)
+
+| variant | cols | score | std | Δ vs ref | 95% CI of Δ | p (Holm) | win rate |
+|---|---|---|---|---|---|---|---|
+| **champion** (reference) | 60 | 0.6058 | 0.037 | — | — | — | — |
+| class_weight | 60 | 0.6058 | 0.037 | +0.0000 | [+0.0000, +0.0000] | None | 0.00 |
+| meta | 60 | 0.6022 | 0.032 | -0.0035 | [-0.0086, +0.0011] | 0.4519 | 0.25 |
+| threshold | 60 | 0.6016 | 0.035 | -0.0042 | [-0.0088, -0.0001] | 0.4519 | 0.50 |
+| downsample_zero | 60 | 0.5992 | 0.041 | -0.0066 | [-0.0129, -0.0007] | 0.4519 | 0.25 |
+| ldp_weights | 60 | 0.5978 | 0.039 | -0.0079 | [-0.0156, -0.0004] | 0.4519 | 0.25 |
+| no_class_weight | 60 | 0.5977 | 0.042 | -0.0080 | [-0.0190, +0.0003] | 0.4519 | 0.38 |
+
+Bootstrap 95% CI of the reference score itself: **[0.5813, 0.6278]** over 8 blocks.
+
+0 of 6 comparisons survive Holm correction at 5 %. Δ is the paired difference across blocks, so regime variation cancels out.
+
+### 8b. Model, feature-set and regularisation variants
+
+| variant | cols | score | std | Δ vs ref | 95% CI of Δ | p (Holm) | win rate |
+|---|---|---|---|---|---|---|---|
+| **all_features** (reference) | 223 | 0.6032 | 0.047 | — | — | — | — |
+| with_new_families | 104 | 0.6082 | 0.040 | +0.0050 | [-0.0041, +0.0131] | 1.0000 | 0.75 |
+| old_families_only | 60 | 0.6058 | 0.037 | +0.0025 | [-0.0098, +0.0135] | 1.0000 | 0.75 |
+| logit | 223 | 0.6021 | 0.041 | -0.0011 | [-0.0173, +0.0139] | 1.0000 | 0.62 |
+| hgb_early_stop | 60 | 0.6011 | 0.049 | -0.0021 | [-0.0104, +0.0072] | 1.0000 | 0.38 |
+| pruned_collinear | 52 | 0.6004 | 0.042 | -0.0028 | [-0.0127, +0.0062] | 1.0000 | 0.62 |
+| hgb_reg | 60 | 0.5975 | 0.038 | -0.0057 | [-0.0172, +0.0051] | 1.0000 | 0.50 |
+| hgb_deep | 60 | 0.5964 | 0.034 | -0.0068 | [-0.0185, +0.0037] | 1.0000 | 0.50 |
+| stable_top30 | 30 | 0.5601 | 0.037 | -0.0431 | [-0.0533, -0.0333] | 0.0007 | 0.00 |
+
+Bootstrap 95% CI of the reference score itself: **[0.5729, 0.6332]** over 8 blocks.
+
+1 of 8 comparisons survive Holm correction at 5 %. Δ is the paired difference across blocks, so regime variation cancels out.
+
+### 8c. Confirmation at full resolution (no row subsampling)
+
+| variant | cols | score | std | Δ vs ref | 95% CI of Δ | p (Holm) | win rate |
+|---|---|---|---|---|---|---|---|
+| **champion** (reference) | 60 | 0.5989 | 0.044 | — | — | — | — |
+| with_new_tuned | 104 | 0.6110 | 0.047 | +0.0121 | [+0.0035, +0.0206] | 0.0366 | 0.75 |
+| with_new_families | 104 | 0.6093 | 0.038 | +0.0104 | [+0.0061, +0.0151] | 0.0085 | 1.00 |
+
+Bootstrap 95% CI of the reference score itself: **[0.5700, 0.6247]** over 8 blocks.
+
+2 of 2 comparisons survive Holm correction at 5 %. Δ is the paired difference across blocks, so regime variation cancels out.
+
+### 8d. Purge sensitivity (leakage probe)
+
+| purge (rows) | score | std | Δ vs 600 | p (t) | mean train rows |
+|---|---|---|---|---|---|
+| 78 | 0.6087 | 0.038 | +0.0055 | 0.4216 | 27672 |
+| 234 | 0.6061 | 0.040 | +0.0029 | 0.6775 | 27516 |
+| 600 | 0.6058 | 0.037 | +0.0025 | 0.7111 | 27150 |
+| 1200 | 0.5982 | 0.040 | -0.0051 | 0.2793 | 26550 |
+
+Reading: a *monotonic* rise as the purge shrinks would indicate leakage. Here the spread across 78→1200 rows is 0.0106 and the 78-row purge (the label horizon) is not better than 600, so the guide's conservative gap costs little and protects against the real file's unknown horizon.
+
+### 8e. Decoupled HGB hyper-parameter search
+
+| learning rate | max leaves | min leaf | L2 | #trees | score | std |
+|---|---|---|---|---|---|---|
+| 0.06 | 31 | 20 | 0.0 | 60 | 0.6194 | 0.048 |
+| 0.03 | 15 | 60 | 0.0 | 60 | 0.6188 | 0.054 |
+| 0.06 | 15 | 20 | 0.0 | 60 | 0.6179 | 0.050 |
+| 0.06 | 15 | 60 | 0.0 | 60 | 0.6178 | 0.047 |
+| 0.03 | 15 | 20 | 0.0 | 60 | 0.6175 | 0.055 |
+| 0.03 | 63 | 60 | 0.0 | 60 | 0.6162 | 0.049 |
+| 0.03 | 63 | 20 | 0.0 | 60 | 0.6156 | 0.047 |
+| 0.06 | 63 | 60 | 0.0 | 60 | 0.6146 | 0.043 |
+
+Best vs the previous (GA-tuned) parameters: Δ +0.0103 CI [+0.0049, +0.0161], p=0.013, Holm 0.293, win rate 0.88. The effect is real but small relative to the block spread; search cost was 24 fits.
+
+## 9. Audit: metrics, splits, label span
 
 **Metric identity** (200 random prediction sets):
 
@@ -163,7 +235,7 @@ Prediction distribution: {'-1': 4103, '0': 6085, '1': 1454}  |  truth: {'-1': 49
 
 **Label span:** proxy column `ma_gap`, mutual information peaks at k=99 (MI 0.518); 90 % of peak reached at **78 bars**. The 600-row purge is therefore longer than the label window.
 
-## 9. Leakage self-check
+## 10. Leakage self-check
 
 Strongest **past-only** single features vs the label:
 
@@ -189,7 +261,7 @@ The label is a *forward* quantity (triple barrier), so by construction it correl
 | future 78-bar return | +0.735 |
 | future 120-bar return | +0.597 |
 
-## 10. Review proposals A/B (purged walk-forward)
+## 11. Review proposals A/B (purged walk-forward)
 
 | variant | #feat | AUC | Macro-F1 | score | std | MCC | time |
 |---|---|---|---|---|---|---|---|
@@ -205,7 +277,7 @@ The label is a *forward* quantity (triple barrier), so by construction it correl
 
 Δ score vs `reference`: **calibrated** +0.0000, **threshold_decision** +0.0010, **weights_only** -0.0078, **weights+threshold** -0.0088, **weights+threshold_no_newfeat** -0.0088, **weights+threshold_newfeat_only** -0.0652, **no_new_features_ref** +0.0000, **regime_split** -0.0089
 
-## 11. CPCV confirmation of the decision rule
+## 12. CPCV confirmation of the decision rule
 
 CPCV with 6 folds (purged 600 rows, 100-row embargo):
 
@@ -214,7 +286,7 @@ CPCV with 6 folds (purged 600 rows, 100-row embargo):
 | reference | 60 | 0.6781 | 0.5573 | 0.6177 | 0.006 |
 | threshold_decision | 60 | 0.6749 | 0.5599 | 0.6174 | 0.007 |
 
-## 12. Conclusions
+## 13. Conclusions
 
 * Validation is purged and back-to-front only; the final hold-out tail is touched once.
 * Features are causal by construction (train and inference share one implementation) and

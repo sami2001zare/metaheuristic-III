@@ -70,6 +70,12 @@ python training/ablation_review.py        # calibration / thresholds / weights /
 python training/ablation_review.py --split cpcv --groups 4 --only reference,threshold_decision \
     --max-folds 6                          # confirmation on combinatorial purged CV
 
+# 6b. statistical evaluation (paired blocks, CIs, Holm) and decoupled HGB tuning
+python training/evaluate.py --blocks 8 --stride 3
+python training/evaluate.py --blocks 8 --stride 1 --variants champion,with_new_families,with_new_tuned \
+    --out reports/evaluation_confirm.json     # confirmation at full resolution
+python training/tune_hgb.py --blocks 8 --stride 2 --columns with_new
+
 # 7. assemble the markdown report from the JSON logs
 python tools/report.py
 
@@ -106,3 +112,6 @@ fold boundaries it used.
 | memory | < 400 MB peak | 2 cores |
 | `tools/audit.py` | 7 s | metric identity + split audit + horizon estimate |
 | `training/ablation_review.py` (9 variants x 3 folds) | 35 min | 5-fold CPCV confirmation adds ~20 min |
+| `training/evaluate.py` (8 blocks, stride 3, ~20 variants) | 25 min | 4 s per fit at stride 1 |
+| `training/tune_hgb.py` (24-point grid, 8 blocks) | 21 min | |
+| derived column sets (collinearity + importance stability) | 21 min once | cached in `reports/derived_columns.json` |

@@ -264,6 +264,54 @@ def test_weights_are_fold_local_and_normalised():
     assert w[-100:].mean() > w[:100].mean()
 
 
+def test_paired_stats_and_holm():
+    from training.evaluate import holm, paired_stats
+
+    rng = np.random.default_rng(0)
+    a = rng.normal(0.62, 0.03, 8)
+    b = rng.normal(0.60, 0.03, 8)
+    st = paired_stats(a, b, n_boot=500, seed=0)
+    assert st["mean_diff"] > 0
+    assert st["ci95"][0] < st["mean_diff"] < st["ci95"][1]
+    assert 0.0 <= st["win_rate"] <= 1.0
+    adj = holm({"a": 0.01, "b": 0.04, "c": 0.2})
+    # Holm: a -> 3*0.01, b -> 2*0.04, c -> 1*0.2, with step-down monotonicity enforced
+    assert adj["a"] == 0.03 and adj["b"] == 0.08 and adj["c"] == 0.2
+    assert adj["a"] <= adj["b"] <= adj["c"]
+    # a family where everything is non-significant must return values >= the raw ones
+    adj2 = holm({"x": 0.5, "y": 0.6})
+    assert adj2["x"] >= 0.5 and adj2["y"] >= 0.6
+
+
+def test_decision_rules_are_deterministic_and_valid():
+    from training import core
+
+    rng = np.random.default_rng(1)
+    y = rng.choice([-1, 0, 1], size=2000, p=[0.45, 0.4, 0.15])
+    logits = rng.normal(size=(2000, 3))
+    logits[np.arange(2000), y + 1] += 1.0
+    p = np.exp(logits)
+    p /= p.sum(axis=1, keepdims=True)
+    for kind in ("offset", "threshold", "meta", "overall", "argmax"):
+        spec = core.fit_decision(p, y, kind)
+        pred1 = core.apply_decision(p, spec)
+        pred2 = core.apply_decision(p, core.fit_decision(p, y, kind))
+        assert (pred1 == pred2).all(), f"{kind} is not deterministic"
+        assert set(np.unique(pred1)) <= {-1, 0, 1}
+        assert core.metrics.score_variants(y, pred1)["score_mean"] > 0.5
+
+
+def test_block_layout_is_purged_and_disjoint():
+    from training.evaluate import block_layout
+
+    blocks = block_layout(60000, 8, purge=600)
+    assert len(blocks) >= 7
+    for i, b in enumerate(blocks):
+        assert b["train_end"] <= b["eval_start"] - 600
+        if i:
+            assert blocks[i - 1]["eval_end"] <= b["eval_start"]
+
+
 if __name__ == "__main__":
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

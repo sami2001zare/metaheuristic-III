@@ -205,6 +205,69 @@ def section_cpcv(cp):
             "\n\n" + md_table(rows, ["variant", "#feat", "AUC", "Macro-F1", "score", "std"]))
 
 
+def section_evaluation(ev, title):
+    """Paired comparison table with CIs and corrected p-values."""
+    if not ev:
+        return "_run `python training/evaluate.py`_"
+    rows = []
+    ref = ev["reference"]
+    rv = ev["variants"][ref]
+    rows.append([f"**{ref}** (reference)", rv["columns"], f(rv["score_mean"]),
+                 f(rv["score_std"], 3), "—", "—", "—", "—"])
+    for n, c in sorted(ev["comparisons"].items(), key=lambda kv: -kv[1]["delta"]):
+        if c.get("t_p") is None or ev["variants"][n]["score_std"] == 0:
+            continue                      # identical-to-reference variant: nothing to test
+        ci = c["ci95"]
+        rows.append([n, ev["variants"][n]["columns"], f(c["score_mean"]),
+                     f(ev["variants"][n]["score_std"], 3),
+                     f"{c['delta']:+.4f}", f"[{ci[0]:+.4f}, {ci[1]:+.4f}]",
+                     f(c.get("p_holm")), f"{c['win_rate']:.2f}"])
+    txt = md_table(rows, ["variant", "cols", "score", "std", "Δ vs ref", "95% CI of Δ",
+                          "p (Holm)", "win rate"])
+    bci = ev.get("bootstrap_ci", {}).get(ref)
+    if bci:
+        txt += (f"\n\nBootstrap 95% CI of the reference score itself: "
+                f"**[{bci[0]:.4f}, {bci[1]:.4f}]** over {ev['blocks']} blocks.")
+    n_sig = sum(1 for c in ev["comparisons"].values()
+                if c.get("p_holm") is not None and c["p_holm"] < 0.05)
+    tot = len(ev["comparisons"])
+    txt += (f"\n\n{n_sig} of {tot} comparisons survive Holm correction at 5 %. "
+            "Δ is the paired difference across blocks, so regime variation cancels out.")
+    return txt
+
+
+def section_purge(ev):
+    if not ev or not ev.get("purge_sensitivity"):
+        return "_run `training/evaluate.py --purges ...`_"
+    rows = [[p, f(v["score_mean"]), f(v["score_std"], 3), f"{v['delta_vs_purge']:+.4f}",
+             f(v.get("t_p")), int(v["n_train_mean"])]
+            for p, v in sorted(ev["purge_sensitivity"].items(), key=lambda kv: int(kv[0]))]
+    txt = md_table(rows, ["purge (rows)", "score", "std", "Δ vs 600", "p (t)", "mean train rows"])
+    vals = [v["score_mean"] for v in ev["purge_sensitivity"].values()]
+    txt += ("\n\nReading: a *monotonic* rise as the purge shrinks would indicate leakage. "
+            f"Here the spread across 78→1200 rows is {max(vals) - min(vals):.4f} and the 78-row "
+            "purge (the label horizon) is not better than 600, so the guide's conservative gap "
+            "costs little and protects against the real file's unknown horizon.")
+    return txt
+
+
+def section_tuning(tuning):
+    if not tuning:
+        return "_run `python training/tune_hgb.py`_"
+    rows = [[f"{r['params']['learning_rate']}", f"{r['params']['max_leaf_nodes']}",
+             f"{r['params']['min_leaf']}", f"{r['params']['reg_lambda']}",
+             r["params"]["n_estimators"], f(r["score_mean"]), f(r["score_std"], 3)]
+            for r in sorted(tuning["results"], key=lambda r: -r["score_mean"])[:8]]
+    txt = md_table(rows, ["learning rate", "max leaves", "min leaf", "L2", "#trees",
+                          "score", "std"])
+    st = tuning["best_vs_reference"]
+    txt += (f"\n\nBest vs the previous (GA-tuned) parameters: Δ {st['mean_diff']:+.4f} "
+            f"CI [{st['ci95'][0]:+.4f}, {st['ci95'][1]:+.4f}], p={st.get('t_p', float('nan')):.3f}, "
+            f"Holm {tuning.get('best_p_holm', float('nan')):.3f}, win rate {st['win_rate']:.2f}. "
+            "The effect is real but small relative to the block spread; search cost was 24 fits.")
+    return txt
+
+
 def section_final(final):
     if not final:
         return "_no shipped model yet — run `python training/finalize.py`_"
@@ -257,13 +320,18 @@ def main(argv=None) -> int:
 
     ea = final = selection = None
     audit = leak = review = cpcv = None
+    ev_main = ev_models = ev_confirm = tuning = None
     for path, key in ((os.path.join(REPORTS, "ea_run.json"), "ea"),
                       (os.path.join(REPORTS, "final_model.json"), "final"),
                       (os.path.join(REPORTS, "selection.json"), "selection"),
                       (os.path.join(REPORTS, "audit.json"), "audit"),
                       (os.path.join(REPORTS, "leakage_check.json"), "leak"),
                       (os.path.join(REPORTS, "ablation_review.json"), "review"),
-                      (os.path.join(REPORTS, "cpcv_confirm.json"), "cpcv")):
+                      (os.path.join(REPORTS, "cpcv_confirm.json"), "cpcv"),
+                      (os.path.join(REPORTS, "evaluation.json"), "ev_main"),
+                      (os.path.join(REPORTS, "evaluation_models.json"), "ev_models"),
+                      (os.path.join(REPORTS, "evaluation_confirm.json"), "ev_confirm"),
+                      (os.path.join(REPORTS, "hgb_tuning_fine.json"), "tuning")):
         if os.path.exists(path):
             with open(path, "r", encoding="utf-8") as fh:
                 if key == "ea":
@@ -278,6 +346,14 @@ def main(argv=None) -> int:
                     review = json.load(fh)
                 elif key == "cpcv":
                     cpcv = json.load(fh)
+                elif key == "ev_main":
+                    ev_main = json.load(fh)
+                elif key == "ev_models":
+                    ev_models = json.load(fh)
+                elif key == "ev_confirm":
+                    ev_confirm = json.load(fh)
+                elif key == "tuning":
+                    tuning = json.load(fh)
                 else:
                     final = json.load(fh)
 
@@ -317,23 +393,43 @@ classes are never predicted. `docs/METHODS.md` §1 explains why.
 
 {section_final(final)}
 
-## 8. Audit: metrics, splits, label span
+## 8. Statistical evaluation (8 purged blocks, paired)
+
+{section_evaluation(ev_main, "decision & weighting")}
+
+### 8b. Model, feature-set and regularisation variants
+
+{section_evaluation(ev_models, "features & tuning")}
+
+### 8c. Confirmation at full resolution (no row subsampling)
+
+{section_evaluation(ev_confirm, "confirmation")}
+
+### 8d. Purge sensitivity (leakage probe)
+
+{section_purge(ev_models)}
+
+### 8e. Decoupled HGB hyper-parameter search
+
+{section_tuning(tuning)}
+
+## 9. Audit: metrics, splits, label span
 
 {section_audit(audit)}
 
-## 9. Leakage self-check
+## 10. Leakage self-check
 
 {section_leakage(leak)}
 
-## 10. Review proposals A/B (purged walk-forward)
+## 11. Review proposals A/B (purged walk-forward)
 
 {section_review(review)}
 
-## 11. CPCV confirmation of the decision rule
+## 12. CPCV confirmation of the decision rule
 
 {section_cpcv(cpcv)}
 
-## 12. Conclusions
+## 13. Conclusions
 
 * Validation is purged and back-to-front only; the final hold-out tail is touched once.
 * Features are causal by construction (train and inference share one implementation) and

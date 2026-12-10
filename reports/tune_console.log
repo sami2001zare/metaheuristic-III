@@ -1,0 +1,31 @@
+[data] loaded cached features (60000, 223) from features_6550e818b298.npz
+columns: with_new (104), blocks 6, stride 4
+reference params: score 0.6089 +- 0.0361
+  [ 1] lr=0.03  leaves=15  leaf=20  l2=0.0  n=60   -> 0.6127 +- 0.0415
+  [ 2] lr=0.03  leaves=15  leaf=60  l2=0.0  n=60   -> 0.6147 +- 0.0405
+  [ 3] lr=0.03  leaves=31  leaf=20  l2=0.0  n=60   -> 0.6127 +- 0.0415
+  [ 4] lr=0.03  leaves=31  leaf=60  l2=0.0  n=60   -> 0.6147 +- 0.0405
+  [ 5] lr=0.03  leaves=63  leaf=20  l2=0.0  n=60   -> 0.6127 +- 0.0415
+  [ 6] lr=0.03  leaves=63  leaf=60  l2=0.0  n=60   -> 0.6147 +- 0.0405
+  [ 7] lr=0.06  leaves=15  leaf=20  l2=0.0  n=60   -> 0.6091 +- 0.0358
+  [ 8] lr=0.06  leaves=15  leaf=60  l2=0.0  n=60   -> 0.6160 +- 0.0411
+  [ 9] lr=0.06  leaves=31  leaf=20  l2=0.0  n=60   -> 0.6091 +- 0.0358
+  [10] lr=0.06  leaves=31  leaf=60  l2=0.0  n=60   -> 0.6160 +- 0.0411
+  [11] lr=0.06  leaves=63  leaf=20  l2=0.0  n=60   -> 0.6091 +- 0.0358
+  [12] lr=0.06  leaves=63  leaf=60  l2=0.0  n=60   -> 0.6160 +- 0.0411
+  [13] lr=0.1   leaves=15  leaf=20  l2=0.0  n=60   -> 0.6085 +- 0.0386
+  [14] lr=0.1   leaves=15  leaf=60  l2=0.0  n=60   -> 0.6055 +- 0.0373
+  [15] lr=0.1   leaves=31  leaf=20  l2=0.0  n=60   -> 0.6085 +- 0.0386
+  [16] lr=0.1   leaves=31  leaf=60  l2=0.0  n=60   -> 0.6055 +- 0.0373
+  [17] lr=0.1   leaves=63  leaf=20  l2=0.0  n=60   -> 0.6085 +- 0.0386
+  [18] lr=0.1   leaves=63  leaf=60  l2=0.0  n=60   -> 0.6055 +- 0.0373
+  [19] lr=0.2   leaves=15  leaf=20  l2=0.0  n=60   -> 0.6023 +- 0.0366
+  [20] lr=0.2   leaves=15  leaf=60  l2=0.0  n=60   -> 0.6020 +- 0.0354
+  [21] lr=0.2   leaves=31  leaf=20  l2=0.0  n=60   -> 0.6023 +- 0.0366
+  [22] lr=0.2   leaves=31  leaf=60  l2=0.0  n=60   -> 0.6020 +- 0.0354
+  [23] lr=0.2   leaves=63  leaf=20  l2=0.0  n=60   -> 0.6023 +- 0.0366
+  [24] lr=0.2   leaves=63  leaf=60  l2=0.0  n=60   -> 0.6020 +- 0.0354
+
+best: {'learning_rate': 0.06, 'max_leaf_nodes': 15, 'min_leaf': 60, 'reg_lambda': 0.0, 'max_depth': 12, 'n_estimators': 60} -> 0.6160 +- 0.0411 (reference 0.6089)
+delta +0.0071 CI [+0.0025, +0.0124] p=0.051 holm=1.000 win rate 0.83
+wrote reports/hgb_tuning.json (714s)

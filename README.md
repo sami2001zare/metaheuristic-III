@@ -42,6 +42,8 @@ python training/select.py                  # full-strength re-score of the survi
 python tools/audit.py                      # metric identity, split purging, label span
 python tools/leakage_check.py              # leakage self-check (past-only vs future path)
 python training/ablation_review.py         # A/B: calibration, thresholds, weights, regimes
+python training/evaluate.py                # paired stats over 8 purged blocks (CIs, Holm)
+python training/tune_hgb.py                # decoupled HGB hyper-parameter grid
 python training/finalize.py                # build package + hold-out replay
 python tools/report.py                     # reports/final_report.md
 python tests/test_model_package.py         # contract tests
@@ -72,6 +74,7 @@ python ea_sdk/replay.py --package submission/package --data data/train_benchmark
 | Deep/sequence models rejected | 2 CPU cores, 20-minute row-by-row budget, tabular features |
 | Champions persisted by **column name**, not by GA bitmask | feature-library changes reorder a positional mask (real bug found in review) |
 | Calibration / per-class thresholds / sample weights measured, not adopted | none beat the offset rule beyond fold noise (see `docs/REVIEW_ROUND2.md`) |
+| 104 features = GA champion + volatility/regime families | only change to survive 8-block paired testing (Δ +0.0104, Holm p=0.009, 8/8 blocks) |
 
 ## Results
 
@@ -93,4 +96,6 @@ ablation, imbalance handling, EA vs random search, hold-out confusion matrix, ru
 * [`docs/REFLECTION.md`](docs/REFLECTION.md) — what worked, what did not, next steps
 * [`docs/AUDIT.md`](docs/AUDIT.md) — metric / splitter / label-span audit (task 1)
 * [`docs/REVIEW_ROUND2.md`](docs/REVIEW_ROUND2.md) — every review proposal, measured
+* [`docs/STATISTICS.md`](docs/STATISTICS.md) — the paired-block evaluation protocol
+* [`docs/ROUND3.md`](docs/ROUND3.md) — statistical round: what survived, what did not
 * [`reports/final_report.md`](reports/final_report.md) — generated tables for every experiment

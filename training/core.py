@@ -129,7 +129,8 @@ def make_estimator(params: dict, seed: int, n_jobs: int = 2, light: float = 1.0)
             max_iter=n_est,
             max_depth=int(min(params["max_depth"], 12)),
             learning_rate=float(params["learning_rate"]),
-            max_leaf_nodes=int(np.clip(2 ** min(params["max_depth"], 6), 8, 63)),
+            max_leaf_nodes=int(params.get("max_leaf_nodes")
+                               or np.clip(2 ** min(params["max_depth"], 6), 8, 63)),
             min_samples_leaf=int(params["min_leaf"]),
             l2_regularization=float(params["reg_lambda"]),
             class_weight="balanced",
@@ -210,7 +211,8 @@ def _set_threads(est, n_jobs: int):
 
 def fit_predict(Xtr, ytr, Xev, params: dict, seed: int = 0, n_jobs: int = 2,
                 balanced: bool = True, light: float = 1.0, sample_weight=None,
-                calibrate: str | None = "sigmoid") -> tuple:
+                calibrate: str | None = "sigmoid", early_stopping: str | None = None,
+                ) -> tuple:
     """Fit on ``(Xtr, ytr)``; return ``(proba_eval (n,3), pipeline, imputer_fill)``.
 
     ``proba_eval`` columns are ordered (-1, 0, 1); the pipeline is the complete
@@ -219,11 +221,19 @@ def fit_predict(Xtr, ytr, Xev, params: dict, seed: int = 0, n_jobs: int = 2,
     """
     scale = params["model"] == "logit"
     est = make_estimator(params, seed=seed, n_jobs=n_jobs, light=light)
-    if not balanced:
-        for attr in ("class_weight",):
-            if hasattr(est, attr):
-                setattr(est, attr, None)
-    pipe = make_pipeline(est, scale=scale)
+
+    # optional per-variant class weighting (the review asks for HGB class_weight explicitly)
+    cw = params.get("class_weight", "unchanged")
+    if cw != "unchanged" and hasattr(est, "class_weight"):
+        setattr(est, "class_weight", cw)
+
+    # optional early stopping on the *tail of the training rows*.  sklearn's
+    # validation_fraction uses the last rows of whatever it is given, which is exactly the
+    # chronological behaviour we want, and it never sees the evaluation block.
+    if early_stopping == "inner" and params["model"] == "hgb":
+        est.early_stopping = True
+        est.validation_fraction = 0.15
+        est.n_iter_no_change = 20
 
     ytr_fit = (np.asarray(ytr) + 1).astype(int) if params["model"] in EXTENDED_ZOO else np.asarray(ytr)
     fit_kw = {}
@@ -231,6 +241,7 @@ def fit_predict(Xtr, ytr, Xev, params: dict, seed: int = 0, n_jobs: int = 2,
         sw = np.asarray(sample_weight, dtype=float)
         if sw.shape[0] == len(ytr_fit) and np.isfinite(sw).all():
             fit_kw["clf__sample_weight"] = sw
+    pipe = make_pipeline(est, scale=scale)
     pipe.fit(Xtr, ytr_fit, **fit_kw)
     if calibrate:
         pipe = _maybe_calibrate(pipe, Xtr, ytr_fit, calibrate, seed, fit_kw)
@@ -304,7 +315,8 @@ def fold_train_eval(X, y, train_pos, eval_pos, params: dict, seed: int = 0,
                     tune_offsets: bool = True, n_jobs: int = 2, val_tail: float = 0.25,
                     balanced: bool = True, light: float = 1.0,
                     sample_weight=None, calibrate: str | None = "sigmoid",
-                    decision: str = "offset") -> dict:
+                    decision: str = "offset", resample: str | None = None,
+                    early_stopping: str | None = None) -> dict:
     """Train on ``train_pos``, evaluate on ``eval_pos`` with purged offset tuning.
 
     The offset search uses the last ``val_tail`` share of the *training* rows (never
@@ -314,6 +326,7 @@ def fold_train_eval(X, y, train_pos, eval_pos, params: dict, seed: int = 0,
     eval_pos = np.asarray(eval_pos)
     offsets = np.zeros(3)
     thresholds = np.full(3, 1.0 / 3.0)
+    spec = {"kind": "offset", "offset": [0.0, 0.0, 0.0]}
     if tune_offsets and len(train_pos) > 500:
         cut = int(len(train_pos) * (1 - val_tail))
         inner_tr, inner_va = train_pos[:cut], train_pos[cut:]
@@ -321,20 +334,31 @@ def fold_train_eval(X, y, train_pos, eval_pos, params: dict, seed: int = 0,
         # out-of-fold scores for the tuning rows: no in-sample inflation
         p_va = oof_predict(X, y, inner_tr, inner_va, params, seed=seed, n_jobs=n_jobs,
                            sample_weight=sw_in, calibrate=calibrate, light=light)
-        offsets = fit_offsets(p_va, y[inner_va], seed=seed)
-        thresholds = fit_thresholds(p_va, y[inner_va], seed=seed)
+        spec = fit_decision(p_va, y[inner_va], "offset" if decision == "offset" else decision,
+                            seed=seed)
+        offsets = np.asarray(spec.get("offset", [0.0, 0.0, 0.0]), dtype=float)
+        thresholds = np.asarray(spec.get("thresholds", [1 / 3] * 3), dtype=float)
 
-    proba, pipe, fill = fit_predict(X[train_pos], y[train_pos], X[eval_pos], params, seed=seed,
+    tr_fit, sw_fit = train_pos, sample_weight
+    if resample == "downsample_zero":
+        rng = np.random.default_rng(seed)
+        zero = np.flatnonzero(y[train_pos] == 0)
+        keep_zero = rng.choice(zero, size=int(0.5 * len(zero)), replace=False)
+        keep = np.sort(np.concatenate([np.flatnonzero(y[train_pos] != 0), keep_zero]))
+        tr_fit = train_pos[keep]
+        if sample_weight is not None:
+            sw_fit = np.asarray(sample_weight)[keep]
+
+    proba, pipe, fill = fit_predict(X[tr_fit], y[tr_fit], X[eval_pos], params, seed=seed,
                                     n_jobs=n_jobs, balanced=balanced, light=light,
-                                    sample_weight=sample_weight, calibrate=calibrate)
-    if decision == "threshold":
-        pred = binary_offset_decision(proba, thresholds)
-    else:
-        pred = decide(proba, offsets)
+                                    sample_weight=sw_fit, calibrate=calibrate,
+                                    early_stopping=early_stopping)
+    pred = apply_decision(proba, spec)
     met = metrics.evaluate(y[eval_pos], pred)
     met["offsets"] = offsets.tolist()
     met["thresholds"] = thresholds.tolist()
     met["decision"] = decision
+    met["decision_spec"] = spec
     met["proba"] = proba
     met["pred"] = pred
     met["eval_pos"] = eval_pos
@@ -424,3 +448,108 @@ def fit_thresholds(proba: np.ndarray, y: np.ndarray, seed: int = 0) -> np.ndarra
     if res.fun < best_val:
         best = np.clip(res.x, 0.01, 0.99)
     return np.asarray(best, dtype=float)
+
+
+# ---------------------------------------------------------------------------------
+# meta-labeling (Lopez de Prado, AFML ch. 3): move/no-move filter x direction
+# ---------------------------------------------------------------------------------
+def meta_proba(proba: np.ndarray) -> np.ndarray:
+    """Split a 3-class distribution into (P(move), P(up | move))."""
+    p = np.asarray(proba, dtype=float)
+    move = p[:, 0] + p[:, 2]
+    up_given_move = np.divide(p[:, 2], move, out=np.full(len(p), 0.5), where=move > 1e-12)
+    return move, up_given_move
+
+
+def decide_meta(proba: np.ndarray, offset: np.ndarray) -> np.ndarray:
+    """Predict a direction only when the move/no-move filter is confident enough.
+
+    ``offset = (a, 0, b)`` is interpreted as ``log(P(move)/(1-P(move))) + a`` (the side) and
+    ``log(p_up/(1-p_up)) + b`` (the direction).  Tuning ``(a, b)`` on out-of-fold data is a
+    two-parameter meta-labeling filter.
+    """
+    p = np.asarray(proba, dtype=float)
+    a, b = float(offset[0]), float(offset[2])
+    move, up = meta_proba(p)
+    move_score = np.log(np.clip(move, 1e-9, 1 - 1e-9) / np.clip(1 - move, 1e-9, 1 - 1e-9)) + a
+    dir_score = np.log(np.clip(up, 1e-9, 1 - 1e-9) / np.clip(1 - up, 1e-9, 1 - 1e-9)) + b
+    take = move_score > 0
+    out = np.zeros(len(p), dtype=int)
+    out[take & (dir_score > 0)] = 1
+    out[take & (dir_score <= 0)] = -1
+    return out
+
+
+def fit_meta_offsets(proba: np.ndarray, y: np.ndarray, seed: int = 0) -> np.ndarray:
+    """Tune the meta-labeling filter ``(a, b)`` on out-of-fold probabilities."""
+    if len(y) == 0:
+        return np.zeros(3)
+
+    def objective(z):
+        pred = decide_meta(proba, np.array([z[0], 0.0, z[1]]))
+        s = metrics.score_variants(y, pred)
+        return -(s["score_mean"] + 0.05 * metrics.mcc(y, pred))
+
+    best = np.zeros(2)
+    best_val = objective(best)
+    for a in (-2.0, -1.0, -0.5, 0.0, 0.5, 1.0):
+        for b in (-1.0, -0.5, 0.0, 0.5, 1.0):
+            v = objective(np.array([a, b]))
+            if v < best_val:
+                best, best_val = np.array([a, b]), v
+    res = minimize(objective, best, method="Nelder-Mead",
+                   options={"xatol": 1e-3, "fatol": 1e-4, "maxiter": 400})
+    z = res.x if res.fun < best_val else best
+    return np.array([z[0], 0.0, z[1]])
+
+
+def decide_overall_threshold(proba: np.ndarray, t: float) -> np.ndarray:
+    """Abstain (predict 0) unless the best non-zero class clears an overall threshold.
+
+    ``t`` is the required *margin*: the winner is emitted only if
+    ``max(p_{+1}, p_{-1}) >= t * p_0`` - a single knob that trades minor-class recall for
+    the F1 of class 0, the "meta-labeling heuristic" from the review.
+    """
+    p = np.asarray(proba, dtype=float)
+    side = np.where(p[:, 2] >= p[:, 0], 1, -1)
+    best_side = np.maximum(p[:, 0], p[:, 2])
+    emit = best_side >= float(t) * p[:, 1]
+    return np.where(emit, side, 0).astype(int)
+
+
+def fit_overall_threshold(proba: np.ndarray, y: np.ndarray) -> float:
+    if len(y) == 0:
+        return 1.0
+    grid = np.concatenate([np.arange(0.2, 3.01, 0.1), np.arange(3.2, 8.01, 0.4)])
+    best, best_val = 1.0, -1e9
+    for t in grid:
+        s = metrics.score_variants(y, decide_overall_threshold(proba, t))["score_mean"]
+        if s > best_val:
+            best, best_val = float(t), s
+    return best
+
+
+def fit_decision(proba: np.ndarray, y: np.ndarray, kind: str, seed: int = 0) -> dict:
+    """Fit whichever decision rule ``kind`` names; returns a serialisable spec."""
+    if kind == "threshold":
+        return {"kind": "threshold", "thresholds": fit_thresholds(proba, y, seed).tolist()}
+    if kind == "meta":
+        return {"kind": "meta", "offset": fit_meta_offsets(proba, y, seed).tolist()}
+    if kind == "overall":
+        return {"kind": "overall", "t": fit_overall_threshold(proba, y)}
+    if kind == "argmax":
+        return {"kind": "argmax", "offset": [0.0, 0.0, 0.0]}
+    return {"kind": "offset", "offset": fit_offsets(proba, y, seed).tolist()}
+
+
+def apply_decision(proba: np.ndarray, spec: dict) -> np.ndarray:
+    kind = spec.get("kind", "offset")
+    if kind == "threshold":
+        return binary_offset_decision(proba, np.asarray(spec["thresholds"], dtype=float))
+    if kind == "meta":
+        return decide_meta(proba, np.asarray(spec["offset"], dtype=float))
+    if kind == "overall":
+        return decide_overall_threshold(proba, float(spec["t"]))
+    if kind == "argmax":
+        return np.asarray(LABELS)[np.argmax(np.asarray(proba), axis=1)]
+    return decide(proba, np.asarray(spec.get("offset", [0, 0, 0]), dtype=float))
