@@ -1,0 +1,147 @@
+{
+  "families": {
+    "decisions_a.json": {
+      "pbo": 0.02857142857142857,
+      "n_trials": 6,
+      "n_blocks": 8,
+      "mean_rank": 0.9690476190476192,
+      "trials": [
+        "champion",
+        "champion_f1",
+        "champion_mcc",
+        "champion_balacc",
+        "champion_offmcc",
+        "champion_meta"
+      ],
+      "metric": "score_mean"
+    },
+    "ensemble_a.json": {
+      "pbo": 0.0,
+      "n_trials": 4,
+      "n_blocks": 8,
+      "mean_rank": 0.75,
+      "trials": [
+        "champion",
+        "ens_hgb_hgb_seed",
+        "ens_hgb_lgbm",
+        "ens_hgb_lgbm_w"
+      ],
+      "metric": "score_mean"
+    },
+    "ensemble_b.json": {
+      "pbo": 0.08571428571428572,
+      "n_trials": 5,
+      "n_blocks": 8,
+      "mean_rank": 0.8714285714285713,
+      "trials": [
+        "champion",
+        "ens_hgb_alt",
+        "ens_hgb_extra",
+        "ens_hgb_alt_extra",
+        "ens_logit_hgb_extra"
+      ],
+      "metric": "score_mean"
+    },
+    "ensemble_c.json": {
+      "pbo": 0.04285714285714286,
+      "n_trials": 5,
+      "n_blocks": 8,
+      "mean_rank": 0.9057142857142856,
+      "trials": [
+        "champion",
+        "ens_logit_hgb_extra",
+        "ens_hgb_alt_extra",
+        "ens_stack_hgb_alt",
+        "ens_hgb_alt_w"
+      ],
+      "metric": "score_mean"
+    },
+    "ensemble_confirm.json": {
+      "pbo": 0.4857142857142857,
+      "n_trials": 5,
+      "n_blocks": 8,
+      "mean_rank": 0.5485714285714286,
+      "trials": [
+        "champion",
+        "ens_logit_hgb",
+        "ens_logit_hgb_w",
+        "ens_logit_hgb_alt",
+        "ens_logit_hgb_alt_w"
+      ],
+      "metric": "score_mean"
+    },
+    "ensemble_d.json": {
+      "pbo": 0.0,
+      "n_trials": 5,
+      "n_blocks": 8,
+      "mean_rank": 0.8285714285714283,
+      "trials": [
+        "champion",
+        "ens_logit_hgb",
+        "ens_logit_hgb_light",
+        "ens_hgb_light",
+        "ens_logit_hgb_alt"
+      ],
+      "metric": "score_mean"
+    },
+    "evaluation.json": {
+      "pbo": 0.17142857142857143,
+      "n_trials": 7,
+      "n_blocks": 8,
+      "mean_rank": 0.7081632653061222,
+      "trials": [
+        "champion",
+        "threshold",
+        "meta",
+        "ldp_weights",
+        "class_weight",
+        "no_class_weight",
+        "downsample_zero"
+      ],
+      "metric": "score_mean"
+    },
+    "evaluation_confirm.json": {
+      "pbo": 0.0,
+      "n_trials": 3,
+      "n_blocks": 8,
+      "mean_rank": 0.7619047619047618,
+      "trials": [
+        "champion",
+        "with_new_families",
+        "with_new_tuned"
+      ],
+      "metric": "score_mean"
+    },
+    "evaluation_models.json": {
+      "pbo": 0.4142857142857143,
+      "n_trials": 9,
+      "n_blocks": 8,
+      "mean_rank": 0.6365079365079364,
+      "trials": [
+        "all_features",
+        "with_new_families",
+        "old_families_only",
+        "hgb_early_stop",
+        "hgb_reg",
+        "hgb_deep",
+        "logit",
+        "pruned_collinear",
+        "stable_top30"
+      ],
+      "metric": "score_mean"
+    },
+    "nested_a.json": {
+      "pbo": 0.0,
+      "n_trials": 3,
+      "n_blocks": 8,
+      "mean_rank": 0.9238095238095236,
+      "trials": [
+        "champion",
+        "nested_ss25",
+        "nested_ss60"
+      ],
+      "metric": "score_mean"
+    }
+  },
+  "notes": []
+}

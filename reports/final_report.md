@@ -1,6 +1,6 @@
 # Phase 1 report — three-class (-1/0/1) classification
 
-_Generated 2026-12-11 00:11 by `tools/report.py` from the JSON logs in
+_Generated 2026-12-11 11:31 by `tools/report.py` from the JSON logs in
 `reports/`. Every number is reproducible with the commands in `docs/SETUP.md`._
 
 ## 1. Baselines
@@ -319,6 +319,81 @@ Two candidates were fitted on the search region and scored on the untouched hold
 | offsets fitted out-of-fold over the search rows (round-4 'oof' protocol) (shipped packages, row-by-row replay) | 0.6608 | 0.6420 | -0.0188 |
 
 First protocol: bootstrap 95% CI of the difference [-0.0219, +0.0276] — covers zero. The ensemble wins the eight-block protocol by ~+0.017 (Holm 0.012) but no hold-out protocol reproduces that gain: the block advantage is a *within-search-region* effect, it does not transfer. Second protocol is the honest pipeline comparison (both packages built by `training/finalize.py`, replayed through `ea_sdk.replay`), confirming the same ordering. The shipped package therefore stays on the single model (hold-out score **0.6572**).
+
+### 8i. The two AUCs, and which one the leaderboard uses
+
+| AUC definition | AUC | Macro-F1 | 0.5*(AUC+F1) | MCC | coverage |
+|---|---|---|---|---|---|
+| hard-label (leaderboard formula) | 0.7116 | 0.6050 | 0.6583 | — | 0.56 |
+| probability ROC-AUC | 0.8124 | 0.6050 | 0.7087 | 0.4147 | 0.56 |
+
+The two AUCs answer different questions. The leaderboard's AUC is computed from **hard labels**, so it is one operating point of a degenerate ROC curve and moves with the decision rule; the standard probability AUC is threshold-free. Here they differ by +0.101. Consequence: any "AUC improvement" that comes from re-thresholding is real for the leaderboard but is not new signal — which is exactly why round 5's decision rules were tested against the *hard-label* score, not against probability AUC.
+
+### 8j. Where the model works: regime-conditional hold-out metrics
+
+| slice | rows | share | score | AUC (prob) | Macro-F1 | MCC | coverage |
+|---|---|---|---|---|---|---|---|
+| vol=0 | 3895 | 33 % | 0.5853 | 0.7721 | 0.5338 | 0.3149 | 0.27 |
+| vol=1 | 4139 | 35 % | 0.6420 | 0.7930 | 0.5886 | 0.3814 | 0.56 |
+| vol=2 | 3896 | 33 % | 0.6032 | 0.7713 | 0.5300 | 0.3562 | 0.84 |
+| trend=0 | 7345 | 62 % | 0.6593 | 0.8239 | 0.6017 | 0.4155 | 0.60 |
+| trend=1 | 4585 | 38 % | 0.5831 | 0.7470 | 0.5233 | 0.3035 | 0.49 |
+| session=0 | 3968 | 33 % | 0.6550 | 0.8077 | 0.6022 | 0.3989 | 0.56 |
+| session=1 | 3968 | 33 % | 0.6471 | 0.8074 | 0.5929 | 0.4081 | 0.53 |
+| session=2 | 3994 | 33 % | 0.6724 | 0.8231 | 0.6189 | 0.4366 | 0.58 |
+
+Volatility spread: score 0.6420 in the *1* tercile versus 0.5853 in the *0* tercile (5.7 points). A regime-conditional product is a different product: the flat slices are where extra data (not extra models) would pay off.
+
+Per true class (recall / precision / mean predicted probability):
+
+| true label | rows | recall | precision | mean p(class) |
+|---|---|---|---|---|
+| -1 | 5190 | 0.592 | 0.782 | 0.638 |
+| 0 | 4629 | 0.660 | 0.575 | 0.569 |
+| 1 | 2111 | 0.599 | 0.470 | 0.424 |
+
+The rare `+1` class keeps the lowest precision, which is why Macro-F1 and MCC — not accuracy — are the numbers to watch.
+
+### 8k. Decision rules fitted for each reported metric
+
+Decision rules (leave-one-block-out fitted, so the rule never scores a block it was fitted on):
+
+| variant | score | AUC (hard) | Macro-F1 | MCC | Balanced acc | coverage |
+|---|---|---|---|---|---|---|
+| champion | 0.6083 | 0.6770 | 0.5395 | 0.3592 | 0.5650 | 0.65 |
+| champion_f1 | 0.6045 | 0.6710 | 0.5379 | 0.3572 | 0.5537 | 0.62 |
+| champion_mcc | 0.5888 | 0.6564 | 0.5212 | 0.3485 | 0.5303 | 0.62 |
+| champion_balacc | 0.6026 | 0.6818 | 0.5234 | 0.3411 | 0.5788 | 0.69 |
+| champion_offmcc | 0.5786 | 0.6511 | 0.5062 | 0.3508 | 0.5181 | 0.60 |
+| champion_meta | 0.5823 | 0.6567 | 0.5079 | 0.3461 | 0.5289 | 0.53 |
+
+**No metric-aligned rule improved its own metric.** The champion's offsets were fitted for the score and reach MCC 0.3592 and balanced accuracy 0.5650; the best competitor reaches 0.3572 and 0.5788. Every rule also loses on the official score. The mechanism is the degenerate, hard-label AUC: it equals `(recall_c + specificity_c)/2`, so moving the operating point moves AUC, Macro-F1 *and* MCC at once and there is no direction that improves one without paying in the others. Fitting each metric directly therefore just slides along the same trade-off frontier — the champion's rule is already at the score-optimal end. This contradicts the review's premise that thresholds are "free"; with hard-label AUC they are not. What the exercise *did* produce is a measured frontier (coverage 0.53–0.69) and an honest statement that the four numbers cannot be maximised together.
+
+Nested stability selection — the column set is re-derived inside each block's training rows, so the small model is not allowed to inherit the GA's choice:
+
+| variant | score | columns (mean per block) |
+|---|---|---|
+| nested_ss25 | 0.5645 | 25 |
+| nested_ss60 | 0.6043 | 56 |
+
+A 25-column model chosen honestly is clearly worse; a ~56-column one is within noise of the 104-column champion. Both are robust conclusions from three candidates, but the PBO table above should be read before either is believed.
+
+### 8l. Probability of backtest overfitting (CSCV) per experiment family
+
+| family | candidates compared | PBO | mean OOS rank |
+|---|---|---|---|
+| ensemble_confirm.json | 5 | 0.486 | 0.55 |
+| evaluation_models.json | 9 | 0.414 | 0.64 |
+| evaluation.json | 7 | 0.171 | 0.71 |
+| ensemble_b.json | 5 | 0.086 | 0.87 |
+| ensemble_c.json | 5 | 0.043 | 0.91 |
+| decisions_a.json | 6 | 0.029 | 0.97 |
+| ensemble_a.json | 4 | 0.000 | 0.75 |
+| ensemble_d.json | 5 | 0.000 | 0.83 |
+| evaluation_confirm.json | 3 | 0.000 | 0.76 |
+| nested_a.json | 3 | 0.000 | 0.92 |
+
+PBO is the CSCV probability that the variant which looks best on half of the blocks lands in the worse half on the others — i.e. that the *selection* is noise, not the winner. It does not judge a single result; it judges the act of picking one from a family. No family reaches 0.5, but note that 8 blocks make the estimate coarse. With three to nine candidates per family this is a weak test — it becomes informative when a search reports hundreds of trials, which is precisely the case the GA in §5 is exposed to.
 
 ## 9. Audit: metrics, splits, label span
 

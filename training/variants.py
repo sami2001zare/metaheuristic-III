@@ -32,6 +32,8 @@ def resolve_columns(ds, spec, champion_columns):
         return list(champion_columns)
     if spec == "all":
         return list(ds.names)
+    if spec == "champion":
+        return list(champion_columns)
     if isinstance(spec, list):
         return [c for c in spec if c in set(ds.names)]
     if isinstance(spec, dict):
@@ -51,6 +53,35 @@ VARIANTS: dict = {
     # ---- the shipped configuration ------------------------------------------------
     "champion": dict(columns=None, params={}, weights="none", calibrate=None,
                      decision="offset", note="shipped baseline: argmax + log-prior offsets"),
+    # ---- nested (per-block) feature selection, round 5 ---------------------------
+    "nested_ss25": dict(columns="champion", params={}, weights="none", calibrate=None,
+                        decision="offset", nested_selection=True, ss_cap=25,
+                        note="stability selection inside each block's training rows (<=25)"),
+    "nested_ss40": dict(columns="champion", params={}, weights="none", calibrate=None,
+                        decision="offset", nested_selection=True, ss_cap=40,
+                        note="stability selection inside each block's training rows (<=40)"),
+    "nested_ss60": dict(columns="champion", params={}, weights="none", calibrate=None,
+                        decision="offset", nested_selection=True, ss_cap=60,
+                        note="stability selection inside each block's training rows (<=60)"),
+    # ---- metric-aligned decision rules (round 5) ---------------------------------
+    "champion_f1": dict(columns=None, params={}, weights="none", calibrate=None,
+                        decision="f1_thresholds",
+                        note="champion probabilities + per-class thresholds fitted for Macro-F1"),
+    "champion_mcc": dict(columns=None, params={}, weights="none", calibrate=None,
+                         decision="mcc_thresholds",
+                         note="champion probabilities + thresholds fitted for MCC"),
+    "champion_balacc": dict(columns=None, params={}, weights="none", calibrate=None,
+                            decision="balacc_thresholds",
+                            note="champion probabilities + thresholds fitted for balanced accuracy"),
+    "champion_offmcc": dict(columns=None, params={}, weights="none", calibrate=None,
+                            decision="offset_mcc",
+                            note="champion probabilities + offsets fitted for MCC"),
+    "champion_offbal": dict(columns=None, params={}, weights="none", calibrate=None,
+                            decision="offset_balacc",
+                            note="champion probabilities + offsets fitted for balanced accuracy"),
+    "champion_meta": dict(columns=None, params={}, weights="none", calibrate=None,
+                          decision="meta_filter",
+                          note="champion + meta-labeling filter (secondary correctness model)"),
     # ---- decision policy ---------------------------------------------------------
     "threshold": dict(columns=None, params={}, weights="none", calibrate="sigmoid",
                       decision="threshold", note="sigmoid calibration + per-class thresholds"),

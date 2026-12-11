@@ -44,6 +44,18 @@
   the strongest single model on the blocks and helps the blend (ρ 0.749 to HGBM); a second
   HGBM (ρ 0.865) and ExtraTrees (0.745 but much weaker) add nothing or little for 30 % of the
   size budget. Stacking on inner-OOF probabilities was *worse* than equal weights.
+* **Threshold-dependent metrics are not free knobs.** Round 5 fitted decision rules for MCC,
+  Macro-F1 and balanced accuracy (offsets and per-class thresholds, all leave-one-block-out)
+  and *none* improved its own target. The reason is that the leaderboard's AUC is computed from
+  hard labels, so it equals `(recall+ specificity)/2` per class: AUC, F1 and MCC all move with the
+  same threshold. The champion's score-fitted offsets already sit at the score-optimal end of
+  that single frontier. Balanced accuracy *can* be bought — for 0.6 points of score.
+* **Meta-labeling did not pay here.** A secondary correctness model that filters to 53 %
+  coverage cost 2.6 points, because the filter learns to say "flat" and class 0 is the weakest
+  class in the macro average.
+* **Small capacity loses more than expected.** A column set re-derived inside each block's
+  training rows (no GA leak) needs ~56 columns to match the 104-column champion; 25 columns
+  costs 4.4 points. The GA's parsimony objective stopped at roughly the right place.
 * **The rare class stays hard.** `+1` has 13 % of rows; even the final model reaches only
   0.40 recall on it. Every +0.01 F1 there is worth +0.003 total score.
 

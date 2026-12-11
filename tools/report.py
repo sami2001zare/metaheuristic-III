@@ -337,6 +337,139 @@ def section_transfer(holdout, final):
     return txt
 
 
+def section_metrics_split(regime):
+    """Hard-label vs probability AUC on the hold-out: what actually moved."""
+    if not regime:
+        return "_run `python training/regime_report.py`_"
+    o = regime["overall"]
+    rows = [["hard-label (leaderboard formula)", f(o["auc_hard"]), f(o["macro_f1"]),
+             f(o["score_hard_auc"]), "—", f'{regime["coverage"]:.2f}'],
+            ["probability ROC-AUC", f(o["auc_prob"]), f(o["macro_f1"]),
+             f(o["score_prob_auc"]), f'{o["mcc"]:.4f}', f'{regime["coverage"]:.2f}']]
+    txt = md_table(rows, ["AUC definition", "AUC", "Macro-F1", "0.5*(AUC+F1)", "MCC",
+                          "coverage"])
+    txt += ("\n\nThe two AUCs answer different questions. The leaderboard's AUC is computed "
+            "from **hard labels**, so it is one operating point of a degenerate ROC curve and "
+            "moves with the decision rule; the standard probability AUC is threshold-free. "
+            f"Here they differ by {o['auc_prob'] - o['auc_hard']:+.3f}. Consequence: any "
+            "\"AUC improvement\" that comes from re-thresholding is real for the leaderboard "
+            "but is not new signal — which is exactly why round 5's decision rules were "
+            "tested against the *hard-label* score, not against probability AUC.")
+    return txt
+
+
+def section_regimes(regime):
+    """Per-regime metrics: where the model is strong and where it is flat."""
+    if not regime:
+        return "_run `python training/regime_report.py`_"
+    rows = []
+    for name, slices in regime["slices"].items():
+        if name == "label":
+            continue
+        for k, sld in slices.items():
+            rows.append([f"{name}={k}", sld["n"], f"{100 * sld['share']:.0f} %",
+                         f(sld["score_hard_auc"]), f(sld["auc_prob"]), f(sld["macro_f1"]),
+                         f(sld["mcc"]), f"{sld['coverage']:.2f}"])
+    txt = md_table(rows, ["slice", "rows", "share", "score", "AUC (prob)", "Macro-F1",
+                          "MCC", "coverage"])
+    vol = regime["slices"].get("vol", {})
+    if vol:
+        best = max(vol.items(), key=lambda kv: kv[1]["score_hard_auc"])
+        worst = min(vol.items(), key=lambda kv: kv[1]["score_hard_auc"])
+        txt += (f"\n\nVolatility spread: score {best[1]['score_hard_auc']:.4f} in the "
+                f"*{best[0]}* tercile versus {worst[1]['score_hard_auc']:.4f} in the *{worst[0]}* "
+                f"tercile ({(best[1]['score_hard_auc'] - worst[1]['score_hard_auc']) * 100:.1f} "
+                "points). A regime-conditional product is a different product: the flat slices "
+                "are where extra data (not extra models) would pay off.")
+    lab = regime["slices"].get("label", {})
+    if lab:
+        txt += "\n\nPer true class (recall / precision / mean predicted probability):\n\n"
+        txt += md_table([[k, v["n"], f"{v['recall']:.3f}", f"{v['precision']:.3f}",
+                          f"{v['mean_p_correct']:.3f}"] for k, v in lab.items()],
+                        ["true label", "rows", "recall", "precision", "mean p(class)"])
+        txt += ("\n\nThe rare `+1` class keeps the lowest precision, which is why Macro-F1 and "
+                "MCC — not accuracy — are the numbers to watch.")
+    return txt
+
+
+def section_pbo(audit):
+    """Probability of backtest overfitting per experiment family."""
+    if not audit or not audit.get("families"):
+        return "_run the PBO audit over `reports/*.json`_"
+    rows = [[k, v["n_trials"], f'{v["pbo"]:.3f}', f'{v["mean_rank"]:.2f}']
+            for k, v in sorted(audit["families"].items(), key=lambda kv: -kv[1]["pbo"])]
+    txt = md_table(rows, ["family", "candidates compared", "PBO", "mean OOS rank"])
+    high = [k for k, v in audit["families"].items() if v["pbo"] >= 0.5]
+    txt += ("\n\nPBO is the CSCV probability that the variant which looks best on half of the "
+            "blocks lands in the worse half on the others — i.e. that the *selection* is "
+            "noise, not the winner. It does not judge a single result; it judges the act of "
+            "picking one from a family. ")
+    if high:
+        txt += (f"Families with PBO ≥ 0.5: **{', '.join(high)}** — for those, the honest "
+                "reading of the winner is \"not distinguishable from selection noise\". ")
+    else:
+        txt += "No family reaches 0.5, but note that 8 blocks make the estimate coarse. "
+    txt += ("With three to nine candidates per family this is a weak test — it becomes "
+            "informative when a search reports hundreds of trials, which is precisely the "
+            "case the GA in §5 is exposed to.")
+    return txt
+
+
+def section_round5(decisions, nested):
+    """Decision rules and nested feature selection, side by side with the champion."""
+    if not decisions and not nested:
+        return "_run `training/evaluate.py --variants champion,champion_f1,...`_"
+    out = []
+    if decisions:
+        rows = []
+        for n, r in decisions["variants"].items():
+            rows.append([n, f(r["score_mean"]), f(r["auc_mean"]), f(r["f1_mean"]),
+                         f(r.get("mcc_mean", float("nan"))),
+                         f(r.get("balacc_mean", float("nan"))),
+                         f"{r.get('coverage_mean', float('nan')):.2f}"])
+        out.append("Decision rules (leave-one-block-out fitted, so the rule never scores a "
+                   "block it was fitted on):\n\n" +
+                   md_table(rows, ["variant", "score", "AUC (hard)", "Macro-F1", "MCC",
+                                   "Balanced acc", "coverage"]))
+        ch = decisions["variants"].get("champion", {})
+        best_mcc = max((r for n, r in decisions["variants"].items() if n != "champion"),
+                       key=lambda r: r.get("mcc_mean", -1), default={})
+        best_bacc = max((r for n, r in decisions["variants"].items() if n != "champion"),
+                        key=lambda r: r.get("balacc_mean", -1), default={})
+        out.append(
+            "**No metric-aligned rule improved its own metric.** The champion's offsets were "
+            f"fitted for the score and reach MCC {ch.get('mcc_mean', float('nan')):.4f} and "
+            f"balanced accuracy {ch.get('balacc_mean', float('nan')):.4f}; the best competitor "
+            f"reaches {best_mcc.get('mcc_mean', float('nan')):.4f} and "
+            f"{best_bacc.get('balacc_mean', float('nan')):.4f}. Every rule also loses on the "
+            "official score. The mechanism is the degenerate, hard-label AUC: it equals "
+            "`(recall_c + specificity_c)/2`, so moving the operating point moves AUC, Macro-F1 "
+            "*and* MCC at once and there is no direction that improves one without paying in "
+            "the others. Fitting each metric directly therefore just slides along the same "
+            "trade-off frontier — the champion's rule is already at the score-optimal end. "
+            "This contradicts the review's premise that thresholds are \"free\"; with "
+            "hard-label AUC they are not. What the exercise *did* produce is a measured "
+            "frontier (coverage 0.53–0.69) and an honest statement that the four numbers "
+            "cannot be maximised together.")
+    if nested:
+        rows = []
+        for n, r in nested["variants"].items():
+            rows.append([n, f(r["score_mean"]), f"{r.get('n_columns_mean', float('nan')):.1f}",
+                         f"{r['delta']:+.4f}" if "delta" in r else "—"])
+        txt = ("Nested stability selection — the column set is re-derived inside each block's "
+               "training rows, so the small model is not allowed to inherit the GA's choice:\n\n"
+               + md_table([[n, f(r["score_mean"]), f"{r.get('n_columns_mean', 0):.0f}"]
+                           for n, r in nested["variants"].items()
+                           if r.get("n_columns_mean")],
+                          ["variant", "score", "columns (mean per block)"]))
+        txt += ("\n\nA 25-column model chosen honestly is clearly worse; a ~56-column one is "
+                "within noise of the 104-column champion. Both are robust conclusions from "
+                "three candidates, but the PBO table above should be read before either is "
+                "believed.")
+        out.append(txt)
+    return "\n\n".join(out)
+
+
 def section_final(final):
     if not final:
         return "_no shipped model yet — run `python training/finalize.py`_"
@@ -395,15 +528,27 @@ def main(argv=None) -> int:
         if os.path.exists(path):
             with open(path, "r", encoding="utf-8") as fh:
                 ensembles.append((fn.replace("ensemble_", "").replace(".json", ""), json.load(fh)))
-    diversity = holdout = None
+    diversity = holdout = regime = pbo_audit = decisions = nested = None
     for path, key in ((os.path.join(REPORTS, "ensemble_diversity.json"), "div"),
-                      (os.path.join(REPORTS, "holdout_paired.json"), "holdout")):
+                      (os.path.join(REPORTS, "holdout_paired.json"), "holdout"),
+                      (os.path.join(REPORTS, "regime_report.json"), "regime"),
+                      (os.path.join(REPORTS, "pbo_audit.json"), "pbo"),
+                      (os.path.join(REPORTS, "decisions_a.json"), "decisions"),
+                      (os.path.join(REPORTS, "nested_a.json"), "nested")):
         if os.path.exists(path):
             with open(path, "r", encoding="utf-8") as fh:
                 if key == "div":
                     diversity = json.load(fh)
-                else:
+                elif key == "holdout":
                     holdout = json.load(fh)
+                elif key == "regime":
+                    regime = json.load(fh)
+                elif key == "pbo":
+                    pbo_audit = json.load(fh)
+                elif key == "decisions":
+                    decisions = json.load(fh)
+                else:
+                    nested = json.load(fh)
     ea = final = selection = None
     audit = leak = review = cpcv = None
     ev_main = ev_models = ev_confirm = tuning = None
@@ -510,6 +655,22 @@ classes are never predicted. `docs/METHODS.md` §1 explains why.
 ### 8h. Hold-out transfer check
 
 {section_transfer(holdout, final)}
+
+### 8i. The two AUCs, and which one the leaderboard uses
+
+{section_metrics_split(regime)}
+
+### 8j. Where the model works: regime-conditional hold-out metrics
+
+{section_regimes(regime)}
+
+### 8k. Decision rules fitted for each reported metric
+
+{section_round5(decisions, nested)}
+
+### 8l. Probability of backtest overfitting (CSCV) per experiment family
+
+{section_pbo(pbo_audit)}
 
 ## 9. Audit: metrics, splits, label span
 

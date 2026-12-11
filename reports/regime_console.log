@@ -1,0 +1,20 @@
+[data] loaded cached features (60000, 223) from features_cd2df5920fb6.npz
+hold-out rows 11930: score(hard-AUC) 0.6583, score(prob-AUC) 0.7087, AUC prob 0.8124, F1 0.6050, MCC 0.4147, coverage 0.56
+
+  vol:
+         0  n=  3895  score 0.5853  AUCp 0.7721  F1 0.5338  MCC 0.3149
+         1  n=  4139  score 0.6420  AUCp 0.7930  F1 0.5886  MCC 0.3814
+         2  n=  3896  score 0.6032  AUCp 0.7713  F1 0.5300  MCC 0.3562
+  trend:
+         0  n=  7345  score 0.6593  AUCp 0.8239  F1 0.6017  MCC 0.4155
+         1  n=  4585  score 0.5831  AUCp 0.7470  F1 0.5233  MCC 0.3035
+  session:
+         0  n=  3968  score 0.6550  AUCp 0.8077  F1 0.6022  MCC 0.3989
+         1  n=  3968  score 0.6471  AUCp 0.8074  F1 0.5929  MCC 0.4081
+         2  n=  3994  score 0.6724  AUCp 0.8231  F1 0.6189  MCC 0.4366
+  label:
+        -1  n=  5190  recall 0.592  precision 0.782  mean p 0.638
+         0  n=  4629  recall 0.660  precision 0.575  mean p 0.569
+         1  n=  2111  recall 0.599  precision 0.470  mean p 0.424
+
+wrote /home/user/metaheuristic-III/reports/regime_report.json

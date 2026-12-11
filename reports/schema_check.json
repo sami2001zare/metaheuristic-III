@@ -1,0 +1,42 @@
+{
+  "ok": true,
+  "problems": [
+    {
+      "level": "warning",
+      "message": "624 calendar gaps larger than 1.5 bars (largest 64.1 h); row-based lags/z-scores do not reset across them"
+    }
+  ],
+  "info": {
+    "n_rows": 60000,
+    "n_columns": 14,
+    "n_features": 12,
+    "bar_seconds": 300.0,
+    "span": "874 days 07:55:00",
+    "n_gaps": 624,
+    "largest_gap_seconds": 230700.0,
+    "n_duplicate_rows": 0,
+    "labels": [
+      -1,
+      0,
+      1
+    ],
+    "n_nan_labels": 70,
+    "nan_labels_at_tail": true,
+    "class_counts": {
+      "-1": 27205,
+      "0": 25108,
+      "1": 7617
+    },
+    "missing_share": 0.021316666666666668,
+    "worst_missing": {
+      "trend_50": 0.02525,
+      "vol_ratio": 0.02505,
+      "ma_gap": 0.023683333333333334,
+      "ret_3": 0.022933333333333333,
+      "vol_20": 0.020433333333333335
+    },
+    "missing_expected_features": [],
+    "extra_features": []
+  },
+  "file": "data/train_benchmark_1.csv"
+}

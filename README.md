@@ -88,6 +88,40 @@ ablation, imbalance handling, EA vs random search, hold-out confusion matrix, ru
 > Re-run `training/optimize.py` and `training/finalize.py` with the real CSV to get the
 > real numbers.
 
+## Roadmap: the first thing to do on real data
+
+Ranked by expected effect, not by effort. Items 1–2 are prerequisites for trusting anything
+else; items 3+ are experiments that must be pre-registered and scored on the hold-out once.
+
+1. **Validate the file, then re-fit everything on it.** Nothing in this repository is evidence
+   about the market until this happens.
+   ```bash
+   python training/schema_check.py --expected-features submission/package/artifacts/features.json
+   python training/evaluate.py --blocks 8 --stride 3 --variants champion,all_features --out reports/real_eval.json
+   python training/finalize.py            # rebuilds submission/model_package.zip
+   ```
+   `schema_check` blocks on contract violations (labels outside {−1,0,1}, non-monotone time,
+   duplicate rows, missing inputs) and warns on the things that silently hurt (calendar gaps,
+   class-mix drift, structural missingness).
+2. **Report both AUCs and PBO from now on.** `training/metrics_ext.py` gives the
+   threshold-free probability AUC next to the leaderboard's hard-label AUC (on the synthetic
+   hold-out they differ by 0.13 — the model ranks better than its single operating point), and
+   CSCV PBO per comparison family. `docs/ROUND5.md` §2 explains why re-thresholding cannot
+   improve all four reported numbers at once.
+3. **Gap-aware features.** Row-based lags/z-scores splice across exchange gaps; the synthetic
+   file alone has 624 of them. Reset or NaN-mask at multi-bar gaps, then impute. Testable with
+   the data already in hand.
+4. **New information, one source at a time.** Cross-sectional ranks across symbols, then deeper
+   microstructure (cancel-to-trade, queue imbalance beyond levels 1/2/5, sweep pressure).
+   Pre-register the mechanism, add one source, score the untouched hold-out once.
+5. **Regime-conditional reporting.** `training/regime_report.py` slices the hold-out by
+   volatility, trend and session; a model that is flat overall but strong in one regime is a
+   different product. Up-trends are already 7.6 points worse than down-trends on the stand-in.
+
+**Not on the roadmap, because it was measured and failed:** more ensemble members (block win did
+not transfer, `docs/ROUND4.md`), stacking (worse than equal weights), more GA generations on the
+same rows, and de-novo threshold tuning (`docs/ROUND5.md` §2).
+
 ## Docs
 
 * [`docs/SETUP.md`](docs/SETUP.md) — environment, data, exact reproduction commands, determinism, cost table
@@ -99,4 +133,5 @@ ablation, imbalance handling, EA vs random search, hold-out confusion matrix, ru
 * [`docs/STATISTICS.md`](docs/STATISTICS.md) — the paired-block evaluation protocol
 * [`docs/ROUND3.md`](docs/ROUND3.md) — statistical round: what survived, what did not
 * [`docs/ROUND4.md`](docs/ROUND4.md) — ensembles: block win, hold-out rejection, and why
+* [`docs/ROUND5.md`](docs/ROUND5.md) — metric-aligned rules, nested selection, PBO, real-data gates
 * [`reports/final_report.md`](reports/final_report.md) — generated tables for every experiment

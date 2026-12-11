@@ -186,30 +186,67 @@ def fit_variant_on_block(ds, cols, params, block, variant, seed, stride, n_jobs=
 # applying a decision rule fitted on the *other* blocks
 # ---------------------------------------------------------------------------------
 def score_variant(preds: list, decision: str, seed=0) -> list:
-    """Leave-one-block-out decision fitting; returns one metrics dict per block."""
+    """Leave-one-block-out decision fitting; returns one metrics dict per block.
+
+    ``training.decisions`` rules (metric-aligned offsets, per-class thresholds, meta-labeling
+    filter) are fitted on the *other* blocks' out-of-sample probabilities and applied to the
+    held-out block, so the rule never sees the labels it is scored on.
+    """
+    from training import decisions as rules
+
     out = []
     K = len(preds)
     for k in range(K):
         others = [j for j in range(K) if j != k]
         p_oof = np.concatenate([preds[j]["proba"] for j in others])
         y_oof = np.concatenate([preds[j]["y"] for j in others])
-        spec = core.fit_decision(p_oof, y_oof, decision, seed=seed)
-        pred = core.apply_decision(preds[k]["proba"], spec)
-        out.append(metrics.evaluate(preds[k]["y"], pred))
+        if decision in rules.KINDS and decision not in ("identity", "argmax", "overall"):
+            spec = rules.fit(p_oof, y_oof, decision, seed=seed)
+            pred = rules.apply(preds[k]["proba"], spec["kind"], spec)
+            m = metrics.evaluate(preds[k]["y"], pred)
+            m["coverage"] = rules.coverage(pred)
+            out.append(m)
+        else:
+            spec = core.fit_decision(p_oof, y_oof, decision, seed=seed)
+            pred = core.apply_decision(preds[k]["proba"], spec)
+            out.append(metrics.evaluate(preds[k]["y"], pred))
     return out
+
+
+def _nested_columns(ds, cols, block, variant, seed, stride):
+    """Re-derive a small column set from *this block's training rows only*."""
+    from training.selection_stability import select_nested_columns
+
+    tr = np.arange(0, block["train_end"])
+    tr = subset(tr, ds.labelled, stride)
+    X = np.array(ds.X[np.ix_(tr, cols)], order="C")
+    res = select_nested_columns(X, ds.y[tr], [ds.names[i] for i in cols],
+                                n_iter=variant.get("ss_iter", 20),
+                                frac=variant.get("ss_frac", 0.5),
+                                threshold=variant.get("ss_threshold", 0.6),
+                                cap=variant.get("ss_cap", 25), seed=seed + block["index"])
+    keep = [c for c in res["columns"] if c in set(ds.names)]
+    idx = [ds.names.index(c) for c in keep] or list(cols)
+    return idx, res
 
 
 def run_variant(ds, cols, params, variant, blocks, seed=0, stride=1, n_jobs=2,
                 champion_params=None):
     preds = []
+    nested = {}
     is_ens = bool(variant.get("members"))
     for b in blocks:
         t0 = time.time()
+        block_cols = cols
+        if variant.get("nested_selection"):
+            block_cols, sel = _nested_columns(ds, cols, b, variant, seed, stride)
+            nested[int(b["index"])] = {"n_columns": len(block_cols),
+                                       "columns": [ds.names[i] for i in block_cols]}
         if is_ens:
-            r = fit_ensemble_on_block(ds, cols, b, variant, champion_params or params,
+            r = fit_ensemble_on_block(ds, block_cols, b, variant, champion_params or params,
                                       seed, stride, n_jobs)
         else:
-            r = fit_variant_on_block(ds, cols, params, b, variant, seed, stride, n_jobs)
+            r = fit_variant_on_block(ds, block_cols, params, b, variant, seed, stride, n_jobs)
         if r is None:
             continue
         r["seconds"] = time.time() - t0
@@ -223,7 +260,10 @@ def run_variant(ds, cols, params, variant, blocks, seed=0, stride=1, n_jobs=2,
         m = len(agg["members"])
         agg["weights_mean"] = [float(np.mean([i.get("weights", [np.nan] * m)[k] for i in infos]))
                                for k in range(m)]
-    return {"preds": preds, "per_block": per_block, "info": agg}
+    out = {"preds": preds, "per_block": per_block, "info": agg}
+    if nested:
+        out["nested"] = nested
+    return out
 
 
 # ---------------------------------------------------------------------------------
@@ -457,15 +497,24 @@ def main(argv=None) -> int:
             "columns": len(v["columns"]), "note": v.get("note", ""),
             "decision": v.get("decision"), "calibrate": v.get("calibrate"),
             "weights": v.get("weights"), "params": {k: v for k, v in params.items()},
-            "per_block": [{k: m[k] for k in ("score_mean", "auc", "macro_f1", "mcc",
-                                             "score_product", "balanced_accuracy")}
+            "per_block": [{k: m.get(k) for k in ("score_mean", "auc", "macro_f1", "mcc",
+                                                  "score_product", "balanced_accuracy",
+                                                  "coverage")}
                           for m in out["per_block"]],
             "score_mean": float(scores.mean()), "score_std": float(scores.std(ddof=1)),
             "auc_mean": float(aucs.mean()), "f1_mean": float(f1s.mean()),
+            "mcc_mean": float(np.mean([m["mcc"] for m in out["per_block"]])),
+            "balacc_mean": float(np.mean([m["balanced_accuracy"] for m in out["per_block"]])),
+            "coverage_mean": float(np.mean([m.get("coverage", np.nan)
+                                            for m in out["per_block"]])),
             "seconds": time.time() - t0,
         }
         if out.get("info"):
             results[name]["info"] = out["info"]
+        if out.get("nested"):
+            results[name]["nested_selection"] = out["nested"]
+            results[name]["n_columns_mean"] = float(np.mean(
+                [v["n_columns"] for v in out["nested"].values()]))
         if (out.get("info") or {}).get("weights_mean"):
             print(f"  mean member weights: {[round(w, 2) for w in out['info']['weights_mean']]}",
                   flush=True)

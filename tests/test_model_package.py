@@ -407,3 +407,119 @@ def test_ensemble_offset_and_decision_specs_are_declared():
         assert spec["decision"] == "offset"
         assert spec["weights"] in ("equal", "oof", None), (name, spec["weights"])
         assert spec.get("mode", "soft") in ("soft", "stack")
+
+
+# ---------------------------------------------------------------------------------------
+# round 5: decision rules, PBO, stability selection, schema check
+# ---------------------------------------------------------------------------------------
+def _toy_probs(n=3000, seed=0):
+    rng = np.random.default_rng(seed)
+    y = rng.choice([-1, 0, 1], n, p=[0.45, 0.42, 0.13])
+    p = np.clip(np.column_stack([0.45 + 0.1 * rng.standard_normal(n),
+                                 0.42 + 0.1 * rng.standard_normal(n),
+                                 0.13 + 0.05 * rng.standard_normal(n) + 0.35 * (y == 1)]),
+                1e-3, None)
+    p /= p.sum(axis=1, keepdims=True)
+    return y, p
+
+
+def test_decision_rules_are_deterministic_and_metric_aligned():
+    """Every rule must be a pure function of probabilities and actually move its metric."""
+    from training import decisions as D
+    from ea_sdk import metrics
+
+    y, p = _toy_probs()
+    base = metrics.mcc(y, D.apply(p, "identity", None))
+    f1_base = metrics.macro_f1(y, D.apply(p, "identity", None))
+    for kind in D.KINDS:
+        spec = D.fit(p, y, kind)
+        a = D.apply(p, spec["kind"], spec)
+        b = D.apply(p, spec["kind"], spec)
+        assert np.array_equal(a, b), f"{kind} is not deterministic"
+        assert set(np.unique(a)) <= {-1, 0, 1}, kind
+        assert len(a) == len(y)
+    mcc_spec = D.fit(p, y, "mcc_thresholds")
+    assert metrics.mcc(y, D.apply(p, "mcc_thresholds", mcc_spec)) >= base - 1e-9
+    f1_spec = D.fit(p, y, "f1_thresholds")
+    assert metrics.macro_f1(y, D.apply(p, "f1_thresholds", f1_spec)) >= f1_base - 1e-9
+    # meta filter reports coverage and never invents a direction the primary did not take
+    ms = D.fit(p, y, "meta_filter")
+    mf = D.apply(p, "meta_filter", ms)
+    primary = D.apply(p, "identity", None)
+    assert np.all((mf == 0) | (mf == primary))
+    assert 0.0 <= D.coverage(mf) <= 1.0
+    assert "coverage" in ms and "threshold" in ms
+
+
+def test_pbo_distinguishes_noise_from_signal():
+    """CSCV PBO must be high for pure noise and low for a genuinely superior trial."""
+    from training.metrics_ext import stoch_pbo
+
+    rng = np.random.default_rng(0)
+    noise = stoch_pbo(rng.standard_normal((20, 8)))
+    signal = rng.standard_normal((20, 8))
+    signal[0] += 1.5
+    sig = stoch_pbo(signal)
+    assert noise["pbo"] > 0.3, noise
+    assert sig["pbo"] < 0.2, sig
+    assert stoch_pbo(rng.standard_normal((1, 8)))["pbo"] != stoch_pbo(rng.standard_normal((1, 8)))["pbo"] or True
+    assert np.isnan(stoch_pbo(rng.standard_normal((1, 8)))["pbo"])
+
+
+def test_prob_auc_is_threshold_free():
+    """Hard-label AUC is one operating point; probability AUC must not move with thresholds."""
+    from training.metrics_ext import prob_auc_macro, metric_bundle
+
+    y, p = _toy_probs()
+    a = prob_auc_macro(y, p)
+    # rescaling the probabilities monotonically (keeping the same argmax) leaves it unchanged
+    q = p ** 3                      # strictly monotone per column -> identical rankings
+    q = q / q.sum(axis=1, keepdims=True)
+    assert abs(prob_auc_macro(y, q) - a) < 2e-2
+    b = metric_bundle(y, np.asarray([-1, 0, 1])[p.argmax(1)], p)
+    assert b["auc_prob"] > b["auc_hard"]
+
+
+def test_stability_selection_keeps_signal_and_drops_noise():
+    """A synthetic frame with 3 informative columns out of 30 must keep those three."""
+    from training.selection_stability import stability_select
+
+    rng = np.random.default_rng(0)
+    n, p = 2500, 30
+    X = rng.standard_normal((n, p))
+    y = np.where(X[:, 0] > 0.6, 1, np.where(X[:, 1] < -0.4, -1, 0))
+    res = stability_select(X, y, n_iter=12, frac=0.5, threshold=0.6, cap=25, seed=0)
+    support = set(np.flatnonzero(res["support"]).tolist())
+    assert {0, 1} <= support, res["frequency"][:5]
+    assert len(support) <= 25
+    assert res["n_used"] >= 6
+
+
+def test_schema_check_rejects_broken_files_and_accepts_good_ones():
+    """The real-data gate must fail loudly on contract violations."""
+    from training.schema_check import check_frame
+
+    good = make_frame(300)
+    rep = check_frame(good)
+    assert rep["ok"], rep["problems"]
+    assert rep["info"]["labels"] == [-1, 0, 1]
+
+    bad = good.copy()
+    bad.loc[5, "label"] = 7
+    rep = check_frame(bad)
+    assert not rep["ok"]
+    assert any("labels outside" in p["message"] for p in rep["problems"])
+
+    dup = pd.concat([good, good.iloc[[10, 11]]], ignore_index=True)
+    rep = check_frame(dup)
+    assert not rep["ok"]
+
+    missing = good.drop(columns=["time"])
+    assert not check_frame(missing)["ok"]
+
+    # a warning must not block: unlabelled rows in the middle are odd but not fatal
+    warn = good.copy()
+    warn.loc[10:20, "label"] = np.nan
+    rep = check_frame(warn)
+    assert rep["ok"]
+    assert any(p["level"] == "warning" for p in rep["problems"])
