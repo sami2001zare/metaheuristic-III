@@ -19,7 +19,9 @@ from __future__ import annotations
 
 from training import core
 
-__all__ = ["VARIANTS", "get", "resolve_columns"]
+from training.ensembles import ENSEMBLES
+
+__all__ = ["VARIANTS", "get", "names", "resolve_columns", "params_for"]
 
 
 def resolve_columns(ds, spec, champion_columns):
@@ -115,13 +117,30 @@ VARIANTS: dict = {
 _DERIVED = ("collinear_pruned", "stable_top30", "importance_pruned")
 
 
+def _registry() -> dict:
+    """Single-model variants + ensembles (ensembles reuse the champion columns)."""
+    out = dict(VARIANTS)
+    for name, spec in ENSEMBLES.items():
+        out[name] = {"weights": "equal", "calibrate": None, "decision": "offset",
+                     "columns": None, "params": {}, **spec}
+    return out
+
+
+def names() -> list:
+    return list(_registry())
+
+
 def get(name: str, ds=None, champion_columns=None, derived: dict | None = None) -> dict:
     """Return a concrete variant.  ``derived`` supplies data-driven column lists."""
-    if name not in VARIANTS:
-        raise KeyError(f"unknown variant {name!r}; known: {sorted(VARIANTS)}")
-    v = {"name": name, **VARIANTS[name]}
+    reg = _registry()
+    if name not in reg:
+        raise KeyError(f"unknown variant {name!r}; known: {sorted(reg)}")
+    v = {"name": name, **reg[name]}
     if ds is not None:
         spec = v["columns"]
+        if v.get("members"):
+            v["columns"] = resolve_columns(ds, spec, champion_columns or [])
+            return v
         if isinstance(spec, str) and spec in _DERIVED:
             if not derived or spec not in derived:
                 raise ValueError(f"variant {name!r} needs derived columns {spec!r}")

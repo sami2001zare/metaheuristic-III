@@ -33,6 +33,17 @@
   re-scored margin was +0.003 — well inside the fold noise. The durable advantage was
   efficiency (same score, 2.3× fewer features), not raw accuracy. Reporting only the proxy
   numbers would have overstated the result.
+* **An ensemble can win the validation protocol and still be wrong.** Round 4's
+  HGBM + logistic blend beat the single model by +0.017 on all eight purged blocks
+  (Holm 0.012, 7/8 wins) — and then failed to reproduce the gain on the untouched hold-out
+  (+0.003 with one offset protocol, −0.019 with the other). The blocks all live inside the
+  search region the features were chosen in; a 1.5 σ effect there is not evidence about
+  anywhere else. It was rejected, and the rejection is the most useful result of the round
+  (`docs/ROUND4.md`).
+* **Diversity beats individual strength, but only up to ρ ≈ 0.85.** The logistic member is
+  the strongest single model on the blocks and helps the blend (ρ 0.749 to HGBM); a second
+  HGBM (ρ 0.865) and ExtraTrees (0.745 but much weaker) add nothing or little for 30 % of the
+  size budget. Stacking on inner-OOF probabilities was *worse* than equal weights.
 * **The rare class stays hard.** `+1` has 13 % of rows; even the final model reaches only
   0.40 recall on it. Every +0.01 F1 there is worth +0.003 total score.
 
@@ -45,7 +56,10 @@
 2. **More folds, multiple seeds.** Fold variance is currently comparable to model
    differences; 5 folds × 3 seeds with a paired test would make selection defensible.
    Cheaper alternative: keep 3 folds but average fitness over 2 seeds.
-3. **Better search budget allocation.** Successive halving (small row subsample → full rows
+3. **Distil the ensemble into one model.** If the blend's advantage is real, training a single
+   HGBM on the blend's soft labels should keep most of it at 1× inference cost — a cheaper
+   path to the same accuracy than shipping two artifacts.
+4. **Better search budget allocation.** Successive halving (small row subsample → full rows
    only for survivors) would roughly triple the number of genomes evaluated for the same
    wall time; the current proxy-evaluate-then-recheck pipeline is a hand-rolled version of it.
 4. **Model stacking / calibration.** A logistic blend of the HGB, ExtraTrees and logistic

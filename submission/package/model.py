@@ -299,14 +299,33 @@ class Model:
 
         import joblib  # imported lazily so that a missing artifact fails loudly
 
-        self.estimator = joblib.load(os.path.join(artifacts_dir, cfg.get("model_file", "model.joblib")))
-        for attr in ("n_jobs", "nthread", "num_threads"):
-            if hasattr(self.estimator, attr):
-                try:
-                    setattr(self.estimator, attr, 1)
-                except Exception:  # noqa: BLE001
-                    pass
+        # ``member_files`` present  -> soft-voting ensemble, otherwise a single estimator.
+        # Both are plain sklearn pipelines, so the averaging below is the only extra logic.
+        self.member_files = list(cfg.get("member_files") or [])
+        self.member_weights = np.asarray(cfg.get("member_weights") or [], dtype=float)
+        files = self.member_files or [cfg.get("model_file", "model.joblib")]
+        self.estimators = [joblib.load(os.path.join(artifacts_dir, f)) for f in files]
+        for est in self.estimators:
+            for attr in ("n_jobs", "nthread", "num_threads"):
+                if hasattr(est, attr):
+                    try:
+                        setattr(est, attr, 1)
+                    except Exception:  # noqa: BLE001
+                        pass
+        if len(self.member_weights) != len(self.estimators):
+            self.member_weights = np.ones(len(self.estimators)) / len(self.estimators)
+        w = np.clip(self.member_weights, 0.0, None)
+        self.member_weights = w / w.sum() if w.sum() > 0 else np.ones(len(self.estimators)) / len(self.estimators)
+        self.estimator = self.estimators[0]        # kept for backwards compatibility
         self.reset(0)
+
+    @staticmethod
+    def _aligned_proba(est, proba) -> np.ndarray:
+        """Expand an estimator's ``predict_proba`` row into the fixed (-1, 0, 1) order."""
+        out = np.full(3, 1e-9)
+        for k, c in enumerate(est.classes_):
+            out[int(np.searchsorted(np.asarray(LABELS), int(c)))] = max(float(proba[k]), 1e-9)
+        return out
 
     # grading API ------------------------------------------------------------------
     def reset(self, seed):
@@ -327,12 +346,13 @@ class Model:
             window = window.iloc[-MAX_LOOKBACK:]
         try:
             x = transform(window, self.cfg, last_only=True)
-            proba = self.estimator.predict_proba(x)[0]
+            full = np.zeros(3)
+            for w, est in zip(self.member_weights, self.estimators):
+                if w <= 0:
+                    continue
+                full += w * self._aligned_proba(est, est.predict_proba(x)[0])
+            full = np.clip(full, 1e-9, None)
         except Exception:  # noqa: BLE001 - never raise: a crash rejects the whole submission
             return 0
-        proba = np.asarray(proba, dtype=float)
-        full = np.full(3, 1e-9)
-        for k, c in enumerate(self.estimator.classes_):
-            full[int(np.searchsorted(np.asarray(LABELS), int(c)))] = max(proba[k], 1e-9)
         logits = np.log(full) + self.offsets
         return int(self.classes[int(np.argmax(logits))])

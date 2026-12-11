@@ -327,3 +327,83 @@ if __name__ == "__main__":
             print(f"FAIL {fn.__name__}: {exc}")
     print(f"\n{len(fns) - failed}/{len(fns)} passed")
     raise SystemExit(1 if failed else 0)
+
+
+# ---------------------------------------------------------------------------------------
+# round 4: ensembles (soft voting) and budget checks
+# ---------------------------------------------------------------------------------------
+def _tiny_ensemble_package(tmp, weights=(0.5, 0.5)):
+    """Write a package whose two members are *known* constant predictors."""
+    import joblib
+    from sklearn.dummy import DummyClassifier
+
+    pkg = fit_tiny_package(tmp)
+    cfg_path = os.path.join(pkg, "artifacts", "features.json")
+    with open(cfg_path, "r", encoding="utf-8") as fh:
+        cfg = json.load(fh)
+    rng = np.random.default_rng(0)
+    X = rng.standard_normal((60, len(cfg["selected"])))
+    y = np.repeat([-1, 0, 1], 20)
+    for i, label in enumerate((-1, 0)):
+        clf = DummyClassifier(strategy="constant", constant=label)
+        clf.fit(X, y)
+        joblib.dump(clf, os.path.join(pkg, "artifacts", f"member_{i}.joblib"), compress=3)
+    cfg["member_files"] = ["member_0.joblib", "member_1.joblib"]
+    cfg["member_weights"] = list(weights)
+    cfg["offsets"] = [0.0, 0.0, 0.0]
+    with open(cfg_path, "w", encoding="utf-8") as fh:
+        json.dump(cfg, fh, indent=1)
+    return pkg
+
+
+def test_ensemble_soft_vote_respects_weights():
+    """A 1.0/0.0 weighting must reproduce the first member exactly."""
+    from training.ensembles import member_params, soft_vote
+
+    a = np.tile([0.8, 0.1, 0.1], (5, 1))          # proper probability rows
+    b = np.tile([0.2, 0.7, 0.1], (5, 1))
+    probs = np.stack([a, b])
+    eq = soft_vote(probs)
+    assert np.allclose(eq.sum(axis=1), 1.0)
+    assert np.allclose(eq, probs.mean(axis=0))
+    one = soft_vote(probs, [1.0, 0.0])
+    assert np.allclose(one, probs[0])
+    # weights are renormalised and clipped at zero, never NaN
+    assert np.allclose(soft_vote(probs, [3.0, 1.0]), soft_vote(probs, [0.75, 0.25]))
+    assert np.allclose(soft_vote(probs, [-1.0, 0.0]), probs.mean(axis=0))
+    # averaging rows that already sum to 1 needs no renormalisation, and this is what the
+    # shipped package relies on (it takes the log of the average)
+    assert np.allclose(soft_vote(probs).sum(axis=1), 1.0)
+    assert np.allclose(soft_vote(probs, [0.3, 0.7]).sum(axis=1), 1.0)
+    assert member_params("hgb", {})["model"] == "hgb"
+    assert member_params("logit", {})["model"] == "logit"
+
+
+def test_package_ensemble_averaging_and_fallback():
+    """The shipped ``model.py`` averages members and still returns exactly one int."""
+    with tempfile.TemporaryDirectory() as tmp:
+        pkg = _tiny_ensemble_package(tmp, weights=(0.5, 0.5))
+        mod = load_model_class(os.path.join(pkg, "model.py"))
+        model = mod.Model(os.path.join(pkg, "artifacts"))
+        df = make_frame(400)
+        for i in (300, 350, 399):
+            out = model.update(df.iloc[: i + 1].drop(columns=["label"]), df["time"].iloc[i])
+            assert isinstance(out, int) and out in (-1, 0, 1)
+        # equal weights over two constant members (-1 and 0): the tie must not crash and
+        # must resolve deterministically
+        outs = [model.update(df, df["time"].iloc[-1]) for _ in range(3)]
+        assert len(set(outs)) == 1
+
+
+def test_ensemble_offset_and_decision_specs_are_declared():
+    """Every ensemble name is resolvable and carries the fields the evaluator needs."""
+    from training import variants
+
+    names = [n for n in variants.names() if n.startswith("ens_")]
+    assert len(names) >= 6
+    for name in names:
+        spec = variants.get(name)
+        assert spec["members"], name
+        assert spec["decision"] == "offset"
+        assert spec["weights"] in ("equal", "oof", None), (name, spec["weights"])
+        assert spec.get("mode", "soft") in ("soft", "stack")

@@ -1,0 +1,11 @@
+[data] loaded cached features (60000, 223) from features_7c694d97a1da.npz
+[final] champion from round 3: champion columns + volatility/regime families (8 blocks, delta +0.0104, p=0.004, Holm=0.009, win rate 1.00)
+[final] 2 member(s) ['hgb', 'logit'] fitted on 48000 rows, 104 features
+[final] OOF offsets [0.0, 0.0, 0.0] (n=48000); internal OOF estimate: AUC=0.6950 F1=0.5782 score=0.6366
+[final] package written to /home/user/metaheuristic-III/submission/package (2.73 MB), zip /home/user/metaheuristic-III/submission/model_package.zip (2.72 MB)
+
+[final] hold-out replay through the shipped package (never used for fitting)
+[replay] section 0: rows 48000..59999 (12000 rows)
+          AUC=0.6972 F1=0.5869 score=0.6420 MCC=0.3931 BA=0.5942 (93.1s, 7.25 ms/row)
+
+[final] wrote /home/user/metaheuristic-III/reports/final_model.json

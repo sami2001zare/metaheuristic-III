@@ -1,0 +1,25 @@
+[data] building causal features for 60000 rows x 12 inputs ...
+[data] cached -> features_7c694d97a1da.npz  (223 features)
+data: 60000 rows, 104 champion columns; 4 blocks; members ['hgb', 'hgb_alt', 'logit', 'extra_light']
+  block 12000: hgb 0.5860 hgb_alt 0.5944 logit 0.5973 extra_light 0.5981
+  block 21000: hgb 0.6330 hgb_alt 0.6477 logit 0.6480 extra_light 0.6293
+  block 30000: hgb 0.5737 hgb_alt 0.5985 logit 0.6055 extra_light 0.5535
+  block 39000: hgb 0.6112 hgb_alt 0.5877 logit 0.6057 extra_light 0.5617
+
+| member | score |  | blend | score |
+|---|---|---|---|---|
+| logit | 0.6141 |  | hgb+logit+extra_light | 0.6246 |
+| hgb_alt | 0.6071 |  | all | 0.6243 |
+| hgb | 0.6010 |  | hgb+logit | 0.6237 |
+| extra_light | 0.5857 |  | hgb+hgb_alt | 0.6138 |
+
+| pair | prob corr | disagreement | both wrong | complementarity |
+|---|---|---|---|---|
+| hgb|hgb_alt | 0.865 | 0.214 | 0.290 | 0.181 |
+| hgb|logit | 0.749 | 0.277 | 0.253 | 0.239 |
+| hgb|extra_light | 0.745 | 0.314 | 0.271 | 0.259 |
+| hgb_alt|logit | 0.833 | 0.224 | 0.290 | 0.191 |
+| hgb_alt|extra_light | 0.882 | 0.197 | 0.332 | 0.164 |
+| logit|extra_light | 0.802 | 0.249 | 0.302 | 0.208 |
+
+wrote /home/user/metaheuristic-III/reports/ensemble_diversity.json (137s)

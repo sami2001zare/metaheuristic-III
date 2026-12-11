@@ -1,0 +1,6 @@
+[data] loaded cached features (60000, 223) from features_7c694d97a1da.npz
+rows 38400 9600 11930
+single_hgb       off [-1.0, -0.51, 0.0] score 0.6423 AUC 0.6965 F1 0.5880 MCC 0.3878
+ens_hgb_logit    off [0.0, 0.49, 0.0] score 0.6451 AUC 0.6970 F1 0.5933 MCC 0.4294
+
+paired hold-out delta (ens - single) = +0.0029 [-0.0219, +0.0276]

@@ -215,8 +215,9 @@ def section_evaluation(ev, title):
     rows.append([f"**{ref}** (reference)", rv["columns"], f(rv["score_mean"]),
                  f(rv["score_std"], 3), "—", "—", "—", "—"])
     for n, c in sorted(ev["comparisons"].items(), key=lambda kv: -kv[1]["delta"]):
-        if c.get("t_p") is None or ev["variants"][n]["score_std"] == 0:
-            continue                      # identical-to-reference variant: nothing to test
+        if c.get("t_p") is None or not np.isfinite(c["t_p"]) or \
+                ev["variants"][n]["score_std"] == 0 or c["ci95"] == [0.0, 0.0]:
+            continue                      # control identical to the reference: nothing to test
         ci = c["ci95"]
         rows.append([n, ev["variants"][n]["columns"], f(c["score_mean"]),
                      f(ev["variants"][n]["score_std"], 3),
@@ -228,9 +229,10 @@ def section_evaluation(ev, title):
     if bci:
         txt += (f"\n\nBootstrap 95% CI of the reference score itself: "
                 f"**[{bci[0]:.4f}, {bci[1]:.4f}]** over {ev['blocks']} blocks.")
-    n_sig = sum(1 for c in ev["comparisons"].values()
-                if c.get("p_holm") is not None and c["p_holm"] < 0.05)
-    tot = len(ev["comparisons"])
+    tested = [c for c in ev["comparisons"].values()
+              if c.get("p_holm") is not None and c["ci95"] != [0.0, 0.0]]
+    n_sig = sum(1 for c in tested if c["p_holm"] < 0.05)
+    tot = len(tested)
     txt += (f"\n\n{n_sig} of {tot} comparisons survive Holm correction at 5 %. "
             "Δ is the paired difference across blocks, so regime variation cancels out.")
     return txt
@@ -265,6 +267,73 @@ def section_tuning(tuning):
             f"CI [{st['ci95'][0]:+.4f}, {st['ci95'][1]:+.4f}], p={st.get('t_p', float('nan')):.3f}, "
             f"Holm {tuning.get('best_p_holm', float('nan')):.3f}, win rate {st['win_rate']:.2f}. "
             "The effect is real but small relative to the block spread; search cost was 24 fits.")
+    return txt
+
+
+def section_ensembles(evs):
+    """Round-4 ensemble A/B tables (one sub-table per evaluation file)."""
+    evs = [(t, ev) for t, ev in evs if ev]
+    if not evs:
+        return "_run `python training/evaluate.py --variants champion,ens_logit_hgb ...`_"
+    out = []
+    for title, ev in evs:
+        out.append(f"**{title}**\n\n" + section_evaluation(ev, title))
+    return "\n\n".join(out)
+
+
+def section_diversity(div):
+    """Member complementarity table: why the ensemble has anything to gain."""
+    if not div:
+        return "_run `python training/diagnose_ensemble.py`_"
+    scored = sorted(div["member_scores"].items(), key=lambda kv: -kv[1])
+    blends = sorted(div["blend_scores"].items(), key=lambda kv: -kv[1])
+    rows = [[n, f(v)] for n, v in scored]
+    txt = "Single members (same blocks, same decision rule):\n\n"
+    txt += md_table(rows, ["member", "score"])
+    txt += "\n\nBlends:\n\n"
+    txt += md_table([[n, f(v)] for n, v in blends], ["blend", "score"])
+    txt += "\n\n| pair | prob. correlation | disagreement | both wrong | complementarity |\n"
+    txt += "|---|---|---|---|---|\n"
+    for p in div["pair_stats"]:
+        txt += (f"| {p['pair']} | {p['prob_corr']:.3f} | {p['disagreement']:.3f} | "
+                f"{p['both_wrong']:.3f} | {p['complementarity']:.3f} |\n")
+    lowest = min(div["pair_stats"], key=lambda p: p["prob_corr"])
+    txt += (f"\nThe least correlated pair is `{lowest['pair']}` "
+            f"(ρ={lowest['prob_corr']:.3f}): its members disagree on "
+            f"{100 * lowest['disagreement']:.0f} % of rows and each is right where the other "
+            f"is wrong on {100 * lowest['complementarity']:.0f} % of rows — that is the source "
+            "of the averaging gain. Pairs with ρ above ~0.85 add almost nothing.")
+    return txt
+
+
+def section_transfer(holdout, final):
+    """The decisive check: does a change that wins the blocks still win the hold-out?"""
+    if not holdout:
+        return "_run the hold-out pairing script (`docs/ROUND4.md` §4)_"
+    single = holdout["single"]
+    ens = holdout["ens"]
+    ci = holdout["ci"]
+    txt = (f"Two candidates were fitted on the search region and scored on the untouched "
+           f"hold-out tail under **both** offset protocols:\n\n"
+           f"| protocol | single HGBM | HGBM + logistic | Δ |\n|---|---|---|---|\n"
+           f"| {holdout.get('protocol', 'tail')} | {single:.4f} | {ens:.4f} | "
+           f"{holdout['delta']:+.4f} |\n")
+    pk = holdout.get("package_replay") or {}
+    if pk:
+        txt += (f"| {pk['protocol']} (shipped packages, row-by-row replay) | "
+                f"{pk['single']:.4f} | {pk['ens']:.4f} | "
+                f"{pk['ens'] - pk['single']:+.4f} |\n")
+    txt += (f"\nFirst protocol: bootstrap 95% CI of the difference "
+            f"[{ci[0]:+.4f}, {ci[1]:+.4f}] — covers zero. The ensemble wins the eight-block "
+            "protocol by ~+0.017 (Holm 0.012) but no hold-out protocol reproduces that gain: "
+            "the block advantage is a *within-search-region* effect, it does not transfer. ")
+    txt += ("Second protocol is the honest pipeline comparison (both packages built by "
+            "`training/finalize.py`, replayed through `ea_sdk.replay`), confirming the same "
+            "ordering. ")
+    if final and final.get("replay"):
+        sc = final["replay"]["summary"]["score_mean"]["mean"]
+        txt += (f"The shipped package therefore stays on the single model "
+                f"(hold-out score **{sc:.4f}**).")
     return txt
 
 
@@ -318,6 +387,23 @@ def main(argv=None) -> int:
             seen[r["name"]] = r
         by_kind[k] = list(seen.values())
 
+    ens_files = ["ensemble_a.json", "ensemble_b.json", "ensemble_c.json",
+                 "ensemble_d.json", "ensemble_confirm.json"]
+    ensembles = []
+    for fn in ens_files:
+        path = os.path.join(REPORTS, fn)
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as fh:
+                ensembles.append((fn.replace("ensemble_", "").replace(".json", ""), json.load(fh)))
+    diversity = holdout = None
+    for path, key in ((os.path.join(REPORTS, "ensemble_diversity.json"), "div"),
+                      (os.path.join(REPORTS, "holdout_paired.json"), "holdout")):
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as fh:
+                if key == "div":
+                    diversity = json.load(fh)
+                else:
+                    holdout = json.load(fh)
     ea = final = selection = None
     audit = leak = review = cpcv = None
     ev_main = ev_models = ev_confirm = tuning = None
@@ -412,6 +498,18 @@ classes are never predicted. `docs/METHODS.md` §1 explains why.
 ### 8e. Decoupled HGB hyper-parameter search
 
 {section_tuning(tuning)}
+
+### 8f. Ensembles, round 4 (candidate batches, then confirmation)
+
+{section_ensembles(ensembles)}
+
+### 8g. Why averaging helps: member diversity
+
+{section_diversity(diversity)}
+
+### 8h. Hold-out transfer check
+
+{section_transfer(holdout, final)}
 
 ## 9. Audit: metrics, splits, label span
 

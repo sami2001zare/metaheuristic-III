@@ -161,17 +161,23 @@ def make_estimator(params: dict, seed: int, n_jobs: int = 2, light: float = 1.0)
 
         return LGBMClassifier(
             n_estimators=n_est,
-            max_depth=int(params["max_depth"]),
-            num_leaves=int(np.clip(2 ** min(params["max_depth"], 7), 8, 127)),
+            num_leaves=int(params.get("num_leaves")
+                           or np.clip(2 ** min(params["max_depth"], 7), 8, 127)),
+            max_depth=int(params["max_depth"]) if params.get("max_depth") else -1,
             learning_rate=float(params["learning_rate"]),
             subsample=float(params["subsample"]),
             subsample_freq=1,
             colsample_bytree=float(params["colsample"]),
             min_child_samples=int(params["min_leaf"]),
             reg_lambda=float(params["reg_lambda"]),
+            reg_alpha=float(params.get("reg_alpha", 0.0)),
+            max_bin=int(params.get("max_bin", 255)),
+            class_weight=params.get("lgb_class_weight", "balanced"),
             n_jobs=n_jobs,
             random_state=seed,
             verbose=-1,
+            deterministic=True,
+            force_row_wise=True,
         )
     raise ValueError(f"unknown model {model!r}")
 
@@ -226,6 +232,9 @@ def fit_predict(Xtr, ytr, Xev, params: dict, seed: int = 0, n_jobs: int = 2,
     cw = params.get("class_weight", "unchanged")
     if cw != "unchanged" and hasattr(est, "class_weight"):
         setattr(est, "class_weight", cw)
+    if params["model"] in EXTENDED_ZOO:
+        # xgboost/lightgbm were fitted on label+1 -> map probabilities back in proba_classes
+        pass
 
     # optional early stopping on the *tail of the training rows*.  sklearn's
     # validation_fraction uses the last rows of whatever it is given, which is exactly the

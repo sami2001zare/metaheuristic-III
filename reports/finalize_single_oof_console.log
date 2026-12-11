@@ -1,0 +1,7 @@
+[data] loaded cached features (60000, 223) from features_7c694d97a1da.npz
+[final] champion from round 3: champion columns + volatility/regime families (8 blocks, delta +0.0104, p=0.004, Holm=0.009, win rate 1.00)
+[final] 1 member(s) ['hgb'] fitted on 48000 rows, 104 features
+[final] OOF offsets [0.0, 0.0, 0.0] (n=48000); internal OOF estimate: AUC=0.6748 F1=0.5586 score=0.6167
+[final] package written to /tmp/pkg_single (1.37 MB), zip /tmp/pkg_single.zip (1.36 MB)
+
+[final] wrote /home/user/metaheuristic-III/reports/final_model.json

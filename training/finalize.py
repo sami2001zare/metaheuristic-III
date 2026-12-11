@@ -52,6 +52,56 @@ tzdata==2026.6
 """
 
 
+def fit_final_oof(ds, columns, params, seed=0, n_folds=4, n_jobs=2, members=("hgb",)):
+    """Fit the shipped model(s) on all search rows; tune offsets on **out-of-fold** rows.
+
+    Why out-of-fold: the previous protocol tuned the offsets on the last 20% of the
+    search region using a model fitted on the first 80%.  Those offsets are then applied
+    to a pipeline refitted on 100% of the rows, and round 4 showed this mismatch costs
+    ~7 points of AUC on the hold-out (offsets saturate at the grid edge: -1.0).  Here
+    every search row receives a prediction from a model that never saw it, the offsets
+    are fitted on those predictions, and the shipped members are refitted on everything.
+    """
+    from ea_sdk import metrics
+    from training.ensembles import fit_members, member_params, soft_vote
+
+    idx = np.array([list(ds.names).index(c) for c in columns])
+    X = np.array(ds.X[:, idx], order="C")
+    n_search = int(len(ds) * SEARCH_FRAC)
+    pos = np.arange(n_search)
+    pos = pos[ds.labelled[pos]]
+
+    edges = np.linspace(0, len(pos), n_folds + 1).astype(int)
+    oof = np.full((len(pos), 3), np.nan)
+    for k in range(n_folds):
+        hold = np.arange(edges[k], edges[k + 1])
+        if len(hold) < 200:
+            continue
+        fit_rows = pos[np.setdiff1d(np.arange(len(pos)), hold)]
+        held_rows = pos[hold]
+        p = fit_members(X[fit_rows], ds.y[fit_rows], X[held_rows], list(members), params,
+                        seed=seed + k, n_jobs=n_jobs)
+        oof[hold] = soft_vote(p)
+    valid = np.isfinite(oof).all(axis=1)
+    offsets = core.fit_offsets(oof[valid], ds.y[pos[valid]], seed=seed)
+    internal = core.decide(oof[valid], offsets)
+
+    pipes, fill = [], None
+    for m in members:
+        _, pipe, f = core.fit_predict(X[pos], ds.y[pos], X[pos[:200]],
+                                      member_params(m, params), seed=seed, n_jobs=n_jobs)
+        pipes.append(pipe)
+        if fill is None:
+            fill = f
+    print(f"[final] {len(members)} member(s) {list(members)} fitted on {len(pos)} rows, "
+          f"{len(columns)} features")
+    print(f"[final] OOF offsets {np.round(offsets, 3).tolist()} (n={int(valid.sum())}); "
+          f"internal OOF estimate: AUC={metrics.hard_label_auc_macro(ds.y[pos[valid]], internal):.4f} "
+          f"F1={metrics.macro_f1(ds.y[pos[valid]], internal):.4f} "
+          f"score={metrics.score_variants(ds.y[pos[valid]], internal)['score_mean']:.4f}")
+    return pipes, fill, offsets
+
+
 def fit_final(ds, columns, params, seed=0, valid_frac=0.2, n_jobs=2):
     """Fit on the search region; tune the decision offsets on its last ``valid_frac``."""
     names_all = list(ds.names)
@@ -79,6 +129,11 @@ def fit_final(ds, columns, params, seed=0, valid_frac=0.2, n_jobs=2):
           f"F1={metrics.macro_f1(ds.y[va], internal):.4f} "
           f"score={metrics.score_variants(ds.y[va], internal)['score_mean']:.4f}")
     return pipe, fill, offsets
+
+
+#: members of the shipped ensemble (empty -> single model).  Deliberately limited to
+#: sklearn estimators: LightGBM/XGBoost are not pre-installed in the grading image.
+SHIP_MEMBERS = ["hgb", "logit"]
 
 
 def build_features_cfg(df, columns, fill, feature_columns, offsets) -> dict:
@@ -109,12 +164,15 @@ def build_features_cfg(df, columns, fill, feature_columns, offsets) -> dict:
     }
 
 
-def write_package(out_dir, cfg, pipe, manifest_extra=None) -> str:
+def write_package(out_dir, cfg, pipe, manifest_extra=None, members=None) -> str:
     import joblib
 
     art = os.path.join(out_dir, "artifacts")
     os.makedirs(art, exist_ok=True)
     shutil.copyfile(os.path.join(TEMPLATE, "model.py"), os.path.join(out_dir, "model.py"))
+    if members:
+        for i, p in enumerate(members):
+            joblib.dump(p, os.path.join(art, f"member_{i}.joblib"), compress=3)
     joblib.dump(pipe, os.path.join(art, "model.joblib"), compress=3)
     with open(os.path.join(art, "features.json"), "w", encoding="utf-8") as fh:
         json.dump(cfg, fh, indent=1)
@@ -167,6 +225,12 @@ def main(argv=None) -> int:
     ap.add_argument("--valid-frac", type=float, default=0.2)
     ap.add_argument("--skip-replay", action="store_true")
     ap.add_argument("--replay-splits", default="guide", choices=["guide", "walkforward"])
+    ap.add_argument("--members", default="",
+                    help="ensemble members, e.g. 'hgb,logit'; empty -> single model (default)")
+    ap.add_argument("--offsets", default="tail", choices=["tail", "oof"],
+                    help="how the decision offsets are fitted: 'tail' = last 20%% of the "
+                         "search region with a model that never saw it (round 3 protocol, "
+                         "the default); 'oof' = 4-fold out-of-fold search rows (round 4)")
     args = ap.parse_args(argv)
 
     ds = build_dataset(args.data)
@@ -192,12 +256,29 @@ def main(argv=None) -> int:
 
     df = load_data(args.data)
     feature_columns = [c for c in df.columns if c not in ("time", "label")]
-    pipe, fill, offsets = fit_final(ds, columns, params, seed=args.seed, valid_frac=args.valid_frac)
+    members = [m.strip() for m in args.members.split(",") if m.strip()]
+    if args.offsets == "oof":
+        pipes, fill, offsets = fit_final_oof(ds, columns, params, seed=args.seed,
+                                            members=members or ["hgb"])
+        pipe = pipes[0]
+        if len(members) <= 1:
+            members, pipes = [], []
+    else:
+        if len(members) > 1:
+            raise SystemExit("the 'tail' offset protocol is only validated for a single model; "
+                             "use --offsets oof for ensembles")
+        pipe, fill, offsets = fit_final(ds, columns, params, seed=args.seed,
+                                        valid_frac=args.valid_frac)
+        members, pipes = [], []
     cfg = build_features_cfg(df, columns, fill, feature_columns, offsets)
+    if members:
+        cfg["member_files"] = [f"member_{i}.joblib" for i in range(len(members))]
+        cfg["member_weights"] = [1.0 / len(members)] * len(members)
+        cfg["members"] = members
 
     if os.path.isdir(args.out):
         shutil.rmtree(args.out)
-    write_package(args.out, cfg, pipe)
+    write_package(args.out, cfg, pipe, members=pipes)
     zip_path = zip_package(args.out, args.zip_path)
     size_mb = dir_size_mb(args.out)
     print(f"[final] package written to {args.out} ({size_mb:.2f} MB), zip {zip_path} "
@@ -214,6 +295,7 @@ def main(argv=None) -> int:
         "columns": columns,
         "offsets": offsets.tolist(),
         "package_mb": round(size_mb, 3),
+        "members": members, "offset_protocol": args.offsets,
     }
 
     if not args.skip_replay:

@@ -77,6 +77,81 @@ def subset(pos, labelled, stride=1):
 # ---------------------------------------------------------------------------------
 # fitting one (variant, block) and caching the probabilities
 # ---------------------------------------------------------------------------------
+def _inner_oof(ds, X, tr_pos, members, champ_params, seed, n_inner=4, n_jobs=2):
+    """OOF member probabilities for the *training rows* (leakage-safe meta-feature source).
+
+    The training rows are split into ``n_inner`` consecutive folds; each fold is predicted
+    by members fitted on the other folds.  Nothing from the evaluation block is involved.
+    """
+    from training.ensembles import fit_members
+
+    order = np.argsort(tr_pos)
+    tr_pos = np.asarray(tr_pos)[order]
+    chunks = np.array_split(np.arange(len(tr_pos)), n_inner)
+    oof = None
+    for i, ch in enumerate(chunks):
+        if len(ch) < 100:
+            continue
+        held = tr_pos[ch]
+        other = np.concatenate([c for j, c in enumerate(chunks) if j != i])
+        fit_pos = tr_pos[other]
+        p = fit_members(X[fit_pos], ds.y[fit_pos], X[held], members, champ_params,
+                        seed=seed + i, n_jobs=n_jobs)
+        if oof is None:
+            oof = np.full((p.shape[0], len(tr_pos), 3), np.nan)
+        oof[:, ch, :] = p
+    return (tr_pos, oof) if oof is not None else (tr_pos, None)
+
+
+def fit_ensemble_on_block(ds, cols, block, spec, champ_params, seed, stride, n_jobs=2):
+    """Fit every member on the block's training rows and combine them safely."""
+    from training.ensembles import (apply_meta, fit_members, fit_meta, soft_vote,
+                                     tune_weights)
+
+    tr_pos = np.arange(0, block["train_end"])
+    tr_pos = subset(tr_pos, ds.labelled, stride)
+    ev_pos = np.arange(block["eval_start"], block["eval_end"])
+    ev_pos = ev_pos[ev_pos < len(ds)]
+    ev_lab = ev_pos[ds.labelled[ev_pos]]
+    if len(tr_pos) < 300 or len(ev_lab) < 50:
+        return None
+    X = np.array(ds.X[:, cols], order="C")
+    members = spec["members"]
+
+    probs_ev = fit_members(X[tr_pos], ds.y[tr_pos], X[ev_lab], members, champ_params,
+                           seed=seed, n_jobs=n_jobs)
+    info = {"members": members}
+
+    mode = spec.get("mode", "soft")
+    if mode == "soft" and spec.get("weights", "equal") == "equal":
+        proba = soft_vote(probs_ev)
+        info["weights"] = [1.0 / len(members)] * len(members)
+    else:
+        # need OOF rows to learn weights / meta-model: use a coarser training subsample so
+        # the inner protocol stays affordable
+        inner_stride = stride * 2
+        tr_inner = subset(np.arange(0, block["train_end"]), ds.labelled, inner_stride)
+        tr_sorted, oof = _inner_oof(ds, X, tr_inner, members, champ_params, seed, n_jobs=n_jobs)
+        if oof is None:
+            proba = soft_vote(probs_ev)
+            info["fallback"] = "no inner OOF"
+        else:
+            y_inner = ds.y[tr_sorted]
+            valid = np.isfinite(oof).all(axis=(0, 2))
+            oof_v = oof[:, valid, :]
+            y_v = y_inner[valid]
+            if mode == "stack":
+                meta = fit_meta(oof_v, y_v, seed=seed)
+                proba = apply_meta(meta, probs_ev)
+                info["meta"] = "logistic"
+            else:
+                w = tune_weights(oof_v, y_v, seed=seed)
+                proba = soft_vote(probs_ev, w)
+                info["weights"] = w.tolist()
+            info["oof_rows"] = int(valid.sum())
+    return {"proba": proba, "y": ds.y[ev_lab], "pos": ev_lab, "info": info}
+
+
 def fit_variant_on_block(ds, cols, params, block, variant, seed, stride, n_jobs=2):
     tr_pos = np.arange(0, block["train_end"])
     tr_pos = subset(tr_pos, ds.labelled, stride)
@@ -124,11 +199,17 @@ def score_variant(preds: list, decision: str, seed=0) -> list:
     return out
 
 
-def run_variant(ds, cols, params, variant, blocks, seed=0, stride=1, n_jobs=2):
+def run_variant(ds, cols, params, variant, blocks, seed=0, stride=1, n_jobs=2,
+                champion_params=None):
     preds = []
+    is_ens = bool(variant.get("members"))
     for b in blocks:
         t0 = time.time()
-        r = fit_variant_on_block(ds, cols, params, b, variant, seed, stride, n_jobs)
+        if is_ens:
+            r = fit_ensemble_on_block(ds, cols, b, variant, champion_params or params,
+                                      seed, stride, n_jobs)
+        else:
+            r = fit_variant_on_block(ds, cols, params, b, variant, seed, stride, n_jobs)
         if r is None:
             continue
         r["seconds"] = time.time() - t0
@@ -136,7 +217,13 @@ def run_variant(ds, cols, params, variant, blocks, seed=0, stride=1, n_jobs=2):
     if not preds:
         return None
     per_block = score_variant(preds, variant.get("decision", "offset"), seed)
-    return {"preds": preds, "per_block": per_block}
+    infos = [p["info"] for p in preds if p.get("info")]
+    agg = infos[0].copy() if infos else None
+    if agg and any("weights" in i for i in infos):
+        m = len(agg["members"])
+        agg["weights_mean"] = [float(np.mean([i.get("weights", [np.nan] * m)[k] for i in infos]))
+                               for k in range(m)]
+    return {"preds": preds, "per_block": per_block, "info": agg}
 
 
 # ---------------------------------------------------------------------------------
@@ -336,7 +423,7 @@ def main(argv=None) -> int:
     derived = load_or_build_derived(ds, champion_columns, seed=args.seed,
                                     rebuild=args.rebuild_derived)
     names = args.variants
-    variant_names = list(variants.VARIANTS) if names == "all" else [v.strip() for v in names.split(",")]
+    variant_names = variants.names() if names == "all" else [v.strip() for v in names.split(",")]
     blocks = block_layout(len(ds), args.blocks, args.purge, embargo=args.embargo)
     print(f"data: {len(ds)} rows, {len(ds.names)} features; champion columns {len(champion_columns)}")
     print(f"blocks: {len(blocks)} (search region only, purge {args.purge}); "
@@ -358,7 +445,8 @@ def main(argv=None) -> int:
             print(f"skip {name}: {exc}")
             continue
         t0 = time.time()
-        out = run_variant(ds, cols, params, v, blocks, seed=args.seed, stride=args.stride)
+        out = run_variant(ds, cols, params, v, blocks, seed=args.seed, stride=args.stride,
+                          champion_params=champion_params)
         if out is None:
             print(f"{name:<22} could not be evaluated")
             continue
@@ -376,6 +464,11 @@ def main(argv=None) -> int:
             "auc_mean": float(aucs.mean()), "f1_mean": float(f1s.mean()),
             "seconds": time.time() - t0,
         }
+        if out.get("info"):
+            results[name]["info"] = out["info"]
+        if (out.get("info") or {}).get("weights_mean"):
+            print(f"  mean member weights: {[round(w, 2) for w in out['info']['weights_mean']]}",
+                  flush=True)
         print(f"{name:<22} score {scores.mean():.4f} +- {scores.std(ddof=1):.4f} | "
               f"AUC {aucs.mean():.4f} | F1 {f1s.mean():.4f} | {len(v['columns'])} cols "
               f"({time.time() - t0:.0f}s)", flush=True)
@@ -411,7 +504,8 @@ def main(argv=None) -> int:
         for p in [int(x) for x in args.purges.split(",")]:
             # keep the evaluation rows fixed; only the training cut moves with the purge
             bl = [dict(b, train_end=b["eval_start"] - p) for b in base_layout]
-            out = run_variant(ds, cols, params, v, bl, seed=args.seed, stride=args.stride)
+            out = run_variant(ds, cols, params, v, bl, seed=args.seed, stride=args.stride,
+                              champion_params=champion_params)
             if out is None:
                 continue
             s = np.array([m["score_mean"] for m in out["per_block"]])
@@ -450,10 +544,13 @@ def main(argv=None) -> int:
     print(f"| **{ref}** | {results[ref]['columns']} | {results[ref]['score_mean']:.4f} | — | — | — | — | — |")
     for name, st in sorted(stats_out.items(), key=lambda kv: -kv[1]["delta"]):
         ci = st.get("ci95", [float("nan")] * 2)
+        p_t = st.get("t_p")
+        p_h = st.get("p_holm")
+        p_t = float("nan") if p_t is None else p_t      # identical variant -> undefined t-test
+        p_h = float("nan") if p_h is None else p_h
         print(f"| {name} | {results[name]['columns']} | {st['score_mean']:.4f} | "
               f"{st['delta']:+.4f} | [{ci[0]:+.3f}, {ci[1]:+.3f}] | "
-              f"{st.get('t_p', float('nan')):.3f} | {st.get('p_holm', float('nan')):.3f} | "
-              f"{st['win_rate']:.2f} |")
+              f"{p_t:.3f} | {p_h:.3f} | {st['win_rate']:.2f} |")
     print(f"\nwrote {args.out} ({payload['seconds']:.0f}s)")
     return 0
 

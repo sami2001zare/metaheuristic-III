@@ -1,5 +1,5 @@
 {
-  "created": "2026-12-10T19:08:29",
+  "created": "2026-12-11T00:08:24",
   "source": "round 3: champion columns + volatility/regime families (8 blocks, delta +0.0104, p=0.004, Holm=0.009, win rate 1.00)",
   "data": "/home/user/metaheuristic-III/data/train_benchmark_1.csv",
   "params": {
@@ -125,7 +125,9 @@
     -0.5137329101562499,
     0.0
   ],
-  "package_mb": 1.371,
+  "package_mb": 1.372,
+  "members": [],
+  "offset_protocol": "tail",
   "replay": {
     "scheme": "guide",
     "summary": {
@@ -184,9 +186,9 @@
         "start": 48000,
         "end": 60000,
         "n_rows": 12000,
-        "wall_seconds": 69.796,
-        "update_ms_mean": 5.315,
-        "update_ms_p99": 6.626,
+        "wall_seconds": 90.47,
+        "update_ms_mean": 7.028,
+        "update_ms_p99": 10.983,
         "metrics": {
           "n": 11642,
           "auc": 0.7100850384611754,

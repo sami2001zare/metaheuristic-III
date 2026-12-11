@@ -98,4 +98,5 @@ ablation, imbalance handling, EA vs random search, hold-out confusion matrix, ru
 * [`docs/REVIEW_ROUND2.md`](docs/REVIEW_ROUND2.md) — every review proposal, measured
 * [`docs/STATISTICS.md`](docs/STATISTICS.md) — the paired-block evaluation protocol
 * [`docs/ROUND3.md`](docs/ROUND3.md) — statistical round: what survived, what did not
+* [`docs/ROUND4.md`](docs/ROUND4.md) — ensembles: block win, hold-out rejection, and why
 * [`reports/final_report.md`](reports/final_report.md) — generated tables for every experiment

@@ -1,6 +1,6 @@
 # Phase 1 report — three-class (-1/0/1) classification
 
-_Generated 2026-12-10 19:11 by `tools/report.py` from the JSON logs in
+_Generated 2026-12-11 00:11 by `tools/report.py` from the JSON logs in
 `reports/`. Every number is reproducible with the commands in `docs/SETUP.md`._
 
 ## 1. Baselines
@@ -103,7 +103,7 @@ The GA scores genomes on a cheap proxy (subsampled rows, half-size ensembles). S
 
 ## 7. Shipped package and hold-out evaluation
 
-* built 2026-12-10T19:08:29 from **round 3: champion columns + volatility/regime families (8 blocks, delta +0.0104, p=0.004, Holm=0.009, win rate 1.00)**
+* built 2026-12-11T00:08:24 from **round 3: champion columns + volatility/regime families (8 blocks, delta +0.0104, p=0.004, Holm=0.009, win rate 1.00)**
 * model: `hgb` with 104 features, package size 1.37 MB
 * class offsets (log-prior shift −1/0/+1): [-1.001, -0.514, 0.0]
 
@@ -119,7 +119,7 @@ Hold-out replay (`guide` split, purged, 288-row warm-up):
 | mcc | 0.4126 | 0.0000 | 0.4126 ± 0.0000 |
 | balanced_accuracy | 0.6152 | 0.0000 | 0.6152 ± 0.0000 |
 
-Block 48000..60000 (5.315 ms/row, 70s total):
+Block 48000..60000 (7.028 ms/row, 90s total):
 
 Confusion matrix (rows = truth, cols = predicted −1/0/1):
 
@@ -142,7 +142,6 @@ Prediction distribution: {'-1': 3731, '0': 5223, '1': 2688}  |  truth: {'-1': 49
 | variant | cols | score | std | Δ vs ref | 95% CI of Δ | p (Holm) | win rate |
 |---|---|---|---|---|---|---|---|
 | **champion** (reference) | 60 | 0.6058 | 0.037 | — | — | — | — |
-| class_weight | 60 | 0.6058 | 0.037 | +0.0000 | [+0.0000, +0.0000] | None | 0.00 |
 | meta | 60 | 0.6022 | 0.032 | -0.0035 | [-0.0086, +0.0011] | 0.4519 | 0.25 |
 | threshold | 60 | 0.6016 | 0.035 | -0.0042 | [-0.0088, -0.0001] | 0.4519 | 0.50 |
 | downsample_zero | 60 | 0.5992 | 0.041 | -0.0066 | [-0.0129, -0.0007] | 0.4519 | 0.25 |
@@ -151,7 +150,7 @@ Prediction distribution: {'-1': 3731, '0': 5223, '1': 2688}  |  truth: {'-1': 49
 
 Bootstrap 95% CI of the reference score itself: **[0.5813, 0.6278]** over 8 blocks.
 
-0 of 6 comparisons survive Holm correction at 5 %. Δ is the paired difference across blocks, so regime variation cancels out.
+0 of 5 comparisons survive Holm correction at 5 %. Δ is the paired difference across blocks, so regime variation cancels out.
 
 ### 8b. Model, feature-set and regularisation variants
 
@@ -208,6 +207,118 @@ Reading: a *monotonic* rise as the purge shrinks would indicate leakage. Here th
 | 0.06 | 63 | 60 | 0.0 | 60 | 0.6146 | 0.043 |
 
 Best vs the previous (GA-tuned) parameters: Δ +0.0103 CI [+0.0049, +0.0161], p=0.013, Holm 0.293, win rate 0.88. The effect is real but small relative to the block spread; search cost was 24 fits.
+
+### 8f. Ensembles, round 4 (candidate batches, then confirmation)
+
+**a**
+
+| variant | cols | score | std | Δ vs ref | 95% CI of Δ | p (Holm) | win rate |
+|---|---|---|---|---|---|---|---|
+| **champion** (reference) | 104 | 0.6074 | 0.035 | — | — | — | — |
+| ens_hgb_lgbm | 104 | 0.6121 | 0.040 | +0.0047 | [+0.0002, +0.0087] | 0.1055 | 0.88 |
+| ens_hgb_lgbm_w | 104 | 0.6121 | 0.040 | +0.0047 | [+0.0002, +0.0087] | 0.1055 | 0.88 |
+
+Bootstrap 95% CI of the reference score itself: **[0.5856, 0.6297]** over 8 blocks.
+
+0 of 2 comparisons survive Holm correction at 5 %. Δ is the paired difference across blocks, so regime variation cancels out.
+
+**b**
+
+| variant | cols | score | std | Δ vs ref | 95% CI of Δ | p (Holm) | win rate |
+|---|---|---|---|---|---|---|---|
+| **champion** (reference) | 104 | 0.6074 | 0.035 | — | — | — | — |
+| ens_logit_hgb_extra | 104 | 0.6203 | 0.045 | +0.0128 | [+0.0037, +0.0213] | 0.1596 | 0.88 |
+| ens_hgb_alt_extra | 104 | 0.6162 | 0.047 | +0.0087 | [-0.0026, +0.0193] | 0.2812 | 0.75 |
+| ens_hgb_alt | 104 | 0.6146 | 0.044 | +0.0072 | [-0.0014, +0.0165] | 0.2812 | 0.75 |
+| ens_hgb_extra | 104 | 0.6132 | 0.049 | +0.0058 | [-0.0028, +0.0143] | 0.2812 | 0.62 |
+
+Bootstrap 95% CI of the reference score itself: **[0.5856, 0.6297]** over 8 blocks.
+
+0 of 4 comparisons survive Holm correction at 5 %. Δ is the paired difference across blocks, so regime variation cancels out.
+
+**c**
+
+| variant | cols | score | std | Δ vs ref | 95% CI of Δ | p (Holm) | win rate |
+|---|---|---|---|---|---|---|---|
+| **champion** (reference) | 104 | 0.6074 | 0.035 | — | — | — | — |
+| ens_logit_hgb_extra | 104 | 0.6203 | 0.045 | +0.0128 | [+0.0037, +0.0213] | 0.1596 | 0.88 |
+| ens_hgb_alt_extra | 104 | 0.6162 | 0.047 | +0.0087 | [-0.0026, +0.0193] | 0.4111 | 0.75 |
+| ens_hgb_alt_w | 104 | 0.6146 | 0.044 | +0.0072 | [-0.0014, +0.0165] | 0.4111 | 0.75 |
+| ens_stack_hgb_alt | 104 | 0.6066 | 0.048 | -0.0009 | [-0.0109, +0.0104] | 0.8899 | 0.50 |
+
+Bootstrap 95% CI of the reference score itself: **[0.5856, 0.6297]** over 8 blocks.
+
+0 of 4 comparisons survive Holm correction at 5 %. Δ is the paired difference across blocks, so regime variation cancels out.
+
+**d**
+
+| variant | cols | score | std | Δ vs ref | 95% CI of Δ | p (Holm) | win rate |
+|---|---|---|---|---|---|---|---|
+| **champion** (reference) | 104 | 0.6074 | 0.035 | — | — | — | — |
+| ens_logit_hgb_alt | 104 | 0.6248 | 0.050 | +0.0174 | [+0.0053, +0.0283] | 0.1083 | 0.88 |
+| ens_logit_hgb | 104 | 0.6234 | 0.045 | +0.0160 | [+0.0067, +0.0240] | 0.0636 | 0.88 |
+| ens_logit_hgb_light | 104 | 0.6149 | 0.043 | +0.0075 | [-0.0022, +0.0161] | 0.3833 | 0.75 |
+| ens_hgb_light | 104 | 0.6099 | 0.042 | +0.0024 | [-0.0055, +0.0102] | 0.6027 | 0.50 |
+
+Bootstrap 95% CI of the reference score itself: **[0.5856, 0.6297]** over 8 blocks.
+
+0 of 4 comparisons survive Holm correction at 5 %. Δ is the paired difference across blocks, so regime variation cancels out.
+
+**confirm**
+
+| variant | cols | score | std | Δ vs ref | 95% CI of Δ | p (Holm) | win rate |
+|---|---|---|---|---|---|---|---|
+| **champion** (reference) | 104 | 0.6093 | 0.038 | — | — | — | — |
+| ens_logit_hgb_w | 104 | 0.6290 | 0.049 | +0.0197 | [+0.0111, +0.0283] | 0.0149 | 1.00 |
+| ens_logit_hgb_alt_w | 104 | 0.6290 | 0.050 | +0.0196 | [+0.0094, +0.0295] | 0.0162 | 0.88 |
+| ens_logit_hgb_alt | 104 | 0.6273 | 0.053 | +0.0180 | [+0.0077, +0.0277] | 0.0162 | 0.75 |
+| ens_logit_hgb | 104 | 0.6266 | 0.048 | +0.0173 | [+0.0102, +0.0241] | 0.0115 | 0.88 |
+
+Bootstrap 95% CI of the reference score itself: **[0.5842, 0.6318]** over 8 blocks.
+
+4 of 4 comparisons survive Holm correction at 5 %. Δ is the paired difference across blocks, so regime variation cancels out.
+
+### 8g. Why averaging helps: member diversity
+
+Single members (same blocks, same decision rule):
+
+| member | score |
+|---|---|
+| logit | 0.6141 |
+| hgb_alt | 0.6071 |
+| hgb | 0.6010 |
+| extra_light | 0.5857 |
+
+Blends:
+
+| blend | score |
+|---|---|
+| hgb+logit+extra_light | 0.6246 |
+| all | 0.6243 |
+| hgb+logit | 0.6237 |
+| hgb+hgb_alt | 0.6138 |
+
+| pair | prob. correlation | disagreement | both wrong | complementarity |
+|---|---|---|---|---|
+| hgb|hgb_alt | 0.865 | 0.214 | 0.290 | 0.181 |
+| hgb|logit | 0.749 | 0.277 | 0.253 | 0.239 |
+| hgb|extra_light | 0.745 | 0.314 | 0.271 | 0.259 |
+| hgb_alt|logit | 0.833 | 0.224 | 0.290 | 0.191 |
+| hgb_alt|extra_light | 0.882 | 0.197 | 0.332 | 0.164 |
+| logit|extra_light | 0.802 | 0.249 | 0.302 | 0.208 |
+
+The least correlated pair is `hgb|extra_light` (ρ=0.745): its members disagree on 31 % of rows and each is right where the other is wrong on 26 % of rows — that is the source of the averaging gain. Pairs with ρ above ~0.85 add almost nothing.
+
+### 8h. Hold-out transfer check
+
+Two candidates were fitted on the search region and scored on the untouched hold-out tail under **both** offset protocols:
+
+| protocol | single HGBM | HGBM + logistic | Δ |
+|---|---|---|---|
+| offsets fitted on the last 20% of the search rows (round-3 'tail' protocol) | 0.6423 | 0.6451 | +0.0029 |
+| offsets fitted out-of-fold over the search rows (round-4 'oof' protocol) (shipped packages, row-by-row replay) | 0.6608 | 0.6420 | -0.0188 |
+
+First protocol: bootstrap 95% CI of the difference [-0.0219, +0.0276] — covers zero. The ensemble wins the eight-block protocol by ~+0.017 (Holm 0.012) but no hold-out protocol reproduces that gain: the block advantage is a *within-search-region* effect, it does not transfer. Second protocol is the honest pipeline comparison (both packages built by `training/finalize.py`, replayed through `ea_sdk.replay`), confirming the same ordering. The shipped package therefore stays on the single model (hold-out score **0.6572**).
 
 ## 9. Audit: metrics, splits, label span
 

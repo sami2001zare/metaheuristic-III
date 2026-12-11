@@ -6,3 +6,6 @@ data/*.csv
 .cache/
 # local build output
 submission/*.zip
+
+# local scratch console logs (the curated copies live in reports/)
+logs/

@@ -12,6 +12,13 @@ For every row of the hidden test file the package outputs exactly one integer la
 
 The first 288 rows of every evaluation block are warm-up (outputs required, not scored).
 
+**Shipped model:** one HistGradientBoostingClassifier (104 features, GA-tuned, offset decision
+rule). An HGBM + logistic soft-voting ensemble was evaluated in round 4 and **not adopted**:
+although it beat the single model on the eight purged search-region blocks (+0.017, Holm 0.011),
+the advantage did not transfer to the untouched hold-out (+0.003 / −0.019 under two offset
+protocols). See `docs/ROUND4.md`. The package template and `training/finalize.py --members
+hgb,logit` fully support the two-member variant, so switching is a one-command change.
+
 ## Package contents
 
 ```

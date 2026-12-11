@@ -1,0 +1,20 @@
+{
+  "single": 0.6422636388202828,
+  "ens": 0.6451328572999817,
+  "delta": 0.002850253225711233,
+  "ci": [
+    -0.021923617649327615,
+    0.027617775172597406
+  ],
+  "protocol": "offsets fitted on the last 20% of the search rows (round-3 'tail' protocol)",
+  "package_replay": {
+    "note": "same two candidates shipped as packages and replayed row by row via ea_sdk.replay",
+    "single": 0.6608,
+    "ens": 0.642,
+    "source": [
+      "logs/finalize_single_oof.log",
+      "logs/finalize_ens2.log"
+    ],
+    "protocol": "offsets fitted out-of-fold over the search rows (round-4 'oof' protocol)"
+  }
+}
